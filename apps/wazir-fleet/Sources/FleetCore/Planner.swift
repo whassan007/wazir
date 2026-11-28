@@ -110,10 +110,10 @@ public enum PlanEnricher {
 // MARK: - Endpoint resolution
 
 public enum Endpoint {
-    /// Best address for a host: the one that answered the last probe, else the first configured.
+    /// Best address for a host: the one that answered the last probe, else discovered Tailscale IPv4, else configured.
     public static func address(for host: HostConfig, state: HostState?) -> String? {
         if case .online(_, let addr)? = state?.reachability { return addr }
-        return host.candidateAddresses.first
+        return host.candidateAddresses(with: state).first
     }
 
     public static func baseURL(host: HostConfig, runtime: RuntimeConfig, state: HostState?) -> URL? {
@@ -169,6 +169,11 @@ public struct Planner: Sendable {
 
         for host in hosts {
             let hs = state.hosts[host.id]
+            if host.reliesOnTailscaleForExecution, let tsAuth = hs?.tailscaleAuthState, !tsAuth.isAuthenticatedForExecution {
+                if host.isTailscaleExclusive || !(hs?.reachability.isOnline ?? false) {
+                    warnings.append("\(host.name) relies on Tailscale for execution and is not authenticated (\(tsAuth.shortLabel)).")
+                }
+            }
             switch hs?.reachability {
             case .offline(let reason)?: warnings.append("\(host.name) is currently unreachable (\(reason)); its steps will likely fail.")
             case .unknown?, nil: warnings.append("\(host.name) has not been probed yet.")

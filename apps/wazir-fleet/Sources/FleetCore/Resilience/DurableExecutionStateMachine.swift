@@ -391,7 +391,7 @@ public actor DurableExecutionStore {
     private var transitions: [UUID: [StateTransitionEvent]] = [:]
     private var nextFence: UInt64 = 1
 
-    public init(storage: FleetStorage = try! FleetStorage(location: .inMemory)) {
+    public init(storage: FleetStorage = FleetStorage.inMemoryOrFallback()) {
         self.storage = storage
     }
 

@@ -10,7 +10,7 @@ public enum DefaultFleet {
             id: "jetson", name: "Jetson AGX Thor Developer Kit",
             aliases: ["thor", "agx"], role: "Robotics perception testbed",
             hardware: "NVIDIA Jetson AGX Thor", memoryGB: 128, os: .linux,
-            tailscaleIP: "100.64.0.11", tailscaleName: "jetson-thor", sshTarget: "jetson",
+            tailscaleIP: "100.64.0.11", tailscaleName: "jetson-thor", lanIP: "192.168.1.228", sshTarget: "jetson",
             runtimes: [RuntimeConfig(kind: .ollama)]
         ),
         HostConfig(

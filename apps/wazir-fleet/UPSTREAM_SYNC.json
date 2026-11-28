@@ -1,10 +1,10 @@
 {
-  "upstreamPath": "/Users/wael/Code/Fleet",
-  "branch": "release/fleet-core-1.0.0-rc1",
-  "commit": "4c6637ea39ca97344c8a047ef4393d22552c0a40",
-  "commitShort": "4c6637e",
-  "commitSubject": "Default Gemini orchestrator, machine colors, subagent counts, Critic model selection, loop result, multi-instance",
-  "commitDate": "2026-11-27T23:34:59-08:00",
-  "dirtyWorkingTree": true,
-  "syncedAt": "2026-11-28T07:52:22.009Z"
+  "upstreamPath": "https://github.com/whassan007/Fleet.git",
+  "branch": "main",
+  "commit": "6245e398b434ce5416ae6b647bb7d3f3c31be275",
+  "commitShort": "6245e39",
+  "commitSubject": "fix(reconcile): unify PerWorkerEvidenceGate and OutcomeBasedWorkerLearningEvaluator across merged branches",
+  "commitDate": "2026-11-28T11:35:16-08:00",
+  "dirtyWorkingTree": false,
+  "syncedAt": "2026-11-28T19:47:12.068Z"
 }

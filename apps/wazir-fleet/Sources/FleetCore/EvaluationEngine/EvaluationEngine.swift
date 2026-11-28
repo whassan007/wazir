@@ -8,7 +8,7 @@ public enum ExecutionOutcome: String, Codable, Sendable, Equatable {
     case cancelled
 }
 
-public enum ValidationState: Codable, Sendable, Equatable {
+public enum ValidationState: Codable, Sendable, Equatable, Hashable {
     case validatedPass
     case validatedFail(reasons: [String])
     case unverified(reason: String)
@@ -52,7 +52,7 @@ public struct EvaluationRubric: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public struct EvaluationEvidence: Codable, Sendable, Equatable, Identifiable {
+public struct EvaluationEvidence: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var id: UUID
     public var criterionID: String
     public var evaluatorID: String
@@ -75,7 +75,7 @@ public struct EvaluationEvidence: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public struct EvaluationReport: Codable, Sendable, Equatable, Identifiable {
+public struct EvaluationReport: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var id: UUID
     public var rubricID: String
     public var rubricVersion: String

@@ -37,3 +37,4 @@ export * from './metaHarness/index.js';
 export * from './fleet/index.js';
 export * from './studio/index.js';
 export * from './sdk/index.js';
+export * from './orchestration/groundedOrchestrator.js';

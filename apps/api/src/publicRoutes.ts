@@ -76,6 +76,15 @@ export function registerPublicRoutes(app: Express, wazirHome?: string): void {
     res.json(getSanitizedDemoFleet());
   });
 
+  app.get('/api/v1/public/control-plane-demo', (_req: Request, res: Response) => {
+    res.json({
+      wireVersion: 2,
+      demo: true,
+      surfaces: ['macos-swiftui', 'ios-swiftui', 'windows-tauri-web', 'linux-web', 'android-grapheneos'],
+      ...getSanitizedDemoFleet(),
+    });
+  });
+
   app.post('/api/v1/public/commercial-license', (req: Request, res: Response) => {
     const body = req.body as Record<string, unknown> | undefined;
     const organization = typeof body?.organization === 'string' ? body.organization.trim().slice(0, 120) : '';

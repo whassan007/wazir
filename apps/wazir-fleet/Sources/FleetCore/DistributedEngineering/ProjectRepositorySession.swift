@@ -163,18 +163,32 @@ public struct RepoCodeExecutor: Sendable {
         changes: [RepoCodeChange],
         in repoPath: String,
         agentID: String,
-        coordinator: GitWorktreeCoordinator
+        coordinator: GitWorktreeCoordinator,
+        protectedBranches: Set<String> = ["main", "master", "production"],
+        allowProtectedBranchWrites: Bool = false
     ) async throws(FleetError) -> [String] {
-        let rootURL = URL(fileURLWithPath: repoPath).standardizedFileURL
+        // Enforce protected branch restriction in the actual execution layer when repoPath is a Git repo
+        if !allowProtectedBranchWrites {
+            let gitDir = URL(fileURLWithPath: repoPath).appendingPathComponent(".git").path
+            if FileManager.default.fileExists(atPath: gitDir) {
+                let symOut = try? await ProcessRunner.capture("/usr/bin/git", ["-C", repoPath, "symbolic-ref", "--short", "HEAD"], timeout: 5)
+                let revOut = (symOut?.status == 0) ? symOut : (try? await ProcessRunner.capture("/usr/bin/git", ["-C", repoPath, "rev-parse", "--abbrev-ref", "HEAD"], timeout: 5))
+                if let branchOut = revOut, branchOut.status == 0 {
+                    let currentBranch = branchOut.stdout.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if protectedBranches.contains(currentBranch) {
+                        throw FleetError("Protected Git branch guard: direct writes to '\(currentBranch)' are forbidden; use an isolated worktree or feature branch.")
+                    }
+                }
+            }
+        }
+
+        let rootURL = URL(fileURLWithPath: repoPath).standardizedFileURL.resolvingSymlinksInPath()
         var resolvedPaths: [String] = []
 
         for change in changes {
-            guard !change.path.isEmpty, !change.path.contains("..") else {
-                throw FleetError("Unsafe repository path '\(change.path)'")
-            }
-            let targetURL = rootURL.appendingPathComponent(change.path).standardizedFileURL
-            guard targetURL.path.hasPrefix(rootURL.path) else {
-                throw FleetError("Path '\(change.path)' escapes repository root")
+            let validation = WorkspaceBoundaryValidator.validate(requestedPath: change.path, allowedRoot: rootURL.path)
+            guard validation.isValid else {
+                throw FleetError("Unsafe repository path '\(change.path)': \(validation.reason)")
             }
             resolvedPaths.append(change.path)
         }
@@ -185,7 +199,11 @@ public struct RepoCodeExecutor: Sendable {
         var written: [String] = []
         do {
             for change in changes {
-                let targetURL = rootURL.appendingPathComponent(change.path).standardizedFileURL
+                let validation = WorkspaceBoundaryValidator.validate(requestedPath: change.path, allowedRoot: rootURL.path)
+                guard validation.isValid, let canonicalPath = validation.canonicalPath else {
+                    throw FleetError("Path '\(change.path)' failed canonical validation: \(validation.reason)")
+                }
+                let targetURL = URL(fileURLWithPath: canonicalPath)
                 switch change.action {
                 case .write, .modify:
                     try fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -1,3 +1,10 @@
+import {
+  PersistentFleetLearningEngine,
+  type LearningTaskCategory,
+  type LearningRole,
+  type ModelPerformanceObservation,
+} from './fleetLearningEngine.js';
+
 export type OptimizationPhase = 'plan' | 'implement' | 'verify' | 'repair' | 'critic' | 'synthesize';
 
 export interface ModelHarnessProfile {
@@ -50,6 +57,21 @@ export class SessionStickinessTracker {
 
 export class UnifiedOptimizationEngine {
   private readonly stickiness = new SessionStickinessTracker();
+  private readonly learningEngine?: PersistentFleetLearningEngine;
+
+  constructor(learningEngine?: PersistentFleetLearningEngine) {
+    this.learningEngine = learningEngine;
+  }
+
+  getLearningEngine(): PersistentFleetLearningEngine | undefined {
+    return this.learningEngine;
+  }
+
+  recordPhaseOutcome(
+    input: Omit<ModelPerformanceObservation, 'observationId' | 'timestamp'>,
+  ) {
+    return this.learningEngine?.recordObservation(input);
+  }
 
   routeAtPhaseBoundary(params: {
     sessionId: string;

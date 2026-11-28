@@ -12,6 +12,12 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Fleet"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+if [ -f Resources/AppIcon.icns ]; then
+  cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+fi
+if [ -d Resources/Brand ]; then
+  cp -R Resources/Brand "$APP/Contents/Resources/Brand"
+fi
 codesign --force --sign - --timestamp=none "$APP" >/dev/null
 echo "Built $APP"
 

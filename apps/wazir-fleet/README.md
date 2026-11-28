@@ -1,10 +1,34 @@
+<p align="center">
+  <img src="Resources/Brand/fleet-logo-master.svg" alt="Fleet Logo" width="96" height="96" />
+</p>
+
 # Wazir Fleet
 
 [![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](../../LICENSE)
 
-A native macOS (SwiftUI) dashboard and command console for a local LLM compute fleet:
-Jetson AGX Thor, DGX Spark, ASUS GX10, Mac Studio, M5 MacBook Pro, the RTX workstation and the
-Legion laptop, over Tailscale or the LAN. It covers Ollama, LM Studio, llama.cpp and MLX.
+A native macOS (SwiftUI) distributed AI orchestration platform, control plane, and quality-engineering dashboard for heterogeneous local LLM compute fleets (Jetson AGX Thor, DGX Spark, ASUS GX10, Mac Studio, MacBook Pro, RTX workstations) and frontier cloud CLIs (`codex`, `claude`, `agy`). Supports Ollama, LM Studio, llama.cpp, MLX, and vLLM.
+
+## Core Architecture
+
+```mermaid
+flowchart TD
+    UI["macOS SwiftUI App (7 Primary Workspaces)"] --> Store["FleetStore + Persistent FleetStorage (SQLite3 WAL)"]
+    CLI["FleetCLI (fleet)"] --> CP["ControlPlaneRuntime"]
+    Store --> CP
+    CP --> Orch["Orchestration, PromptArchitect & Critique Cascade"]
+    CP --> Quality["Quality Center, Architecture Audit & M0–M5 Maturity"]
+    CP --> Learn["L1–L3 Learning & Behavioral Governance"]
+    CP --> Git["GitOperationsCoordinator & Worktree Locks"]
+```
+
+## 7 Primary Workspaces
+1. **Home**: Unified primary actions (`Run`, `Improve`, `Audit`, `Review`, `Commit`, `Merge`, `Launch`, `Release`), startup health, and fleet overview.
+2. **Flow**: Visual multi-agent orchestration canvas, prompt evolution observatory, and live telemetry.
+3. **Quality**: 10-Domain Product Quality baseline, `M0`–`M5` Feature Maturity Matrix, 12 reusable audits, and 1-click Architecture Audit.
+4. **Learning**: L1–L3 empirical validation, isolated replay, and privacy-preserving 5-mode user behavioral governance.
+5. **Git & Releases**: Multi-repo discovery, 3-level conflict intelligence, pre-commit safety inspection, and release management.
+6. **Fleet Resources**: Cloud services, budgets, and physical compute host discovery.
+7. **Settings**: Fleet configuration, polling intervals, and runtime preferences.
 
 ## Build & run
 

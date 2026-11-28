@@ -61,7 +61,9 @@ public enum DynamicGraphRepairEngine {
     }
 
     public static func hasCycle(tasks: [DurableTaskRecord]) -> Bool {
-        let adj = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0.dependencies) })
+        let adj = Dictionary(tasks.map { ($0.id, $0.dependencies) }, uniquingKeysWith: { existing, incoming in
+            Array(Set(existing + incoming)).sorted()
+        })
         var visiting = Set<String>()
         var visited = Set<String>()
 

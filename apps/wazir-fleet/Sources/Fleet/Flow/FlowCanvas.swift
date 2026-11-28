@@ -1,9 +1,10 @@
+import FleetCore
 import SwiftUI
 
 // MARK: - Generic flow graph
 
 enum FlowStatus: Equatable {
-    case potential, chosen, queued, running, done, failed, retrying, skipped
+    case potential, chosen, queued, running, done, evaluated, verified, learned, failed, retrying, recovering, replanning, skipped, blocked
 
     var label: String {
         switch self {
@@ -11,28 +12,40 @@ enum FlowStatus: Equatable {
         case .chosen: "Chosen"
         case .queued: "Queued"
         case .running: "Running"
-        case .done: "Done"
+        case .done: "Completed"
+        case .evaluated: "Evaluated"
+        case .verified: "Verified"
+        case .learned: "Learned"
         case .failed: "Failed"
         case .retrying: "Retrying"
+        case .recovering: "Recovering"
+        case .replanning: "Replanning"
         case .skipped: "Skipped"
+        case .blocked: "Blocked"
         }
     }
 
-    /// Coolant colour for this state.
+    /// Coolant colour for this state (Section 18 visual states).
     var color: Color {
         switch self {
-        case .potential: Color(red: 0.34, green: 0.38, blue: 0.45)
+        case .potential, .queued, .skipped, .blocked: Color(red: 0.42, green: 0.46, blue: 0.54) // Gray
         case .chosen: Color(red: 0.38, green: 0.62, blue: 1.00)
-        case .queued: Color(red: 0.45, green: 0.50, blue: 0.58)
-        case .running: Color(red: 0.20, green: 0.82, blue: 1.00)
-        case .done: Color(red: 0.25, green: 0.95, blue: 0.62)
-        case .failed: Color(red: 1.00, green: 0.30, blue: 0.36)
-        case .retrying: Color(red: 1.00, green: 0.70, blue: 0.22)
-        case .skipped: Color(red: 0.36, green: 0.38, blue: 0.44)
+        case .running: Color(red: 0.20, green: 0.68, blue: 1.00) // Blue
+        case .done: Color(red: 0.18, green: 0.80, blue: 0.88) // Teal-Cyan
+        case .evaluated: Color(red: 0.56, green: 0.48, blue: 1.00) // Indigo-Violet
+        case .verified: Color(red: 0.22, green: 0.92, blue: 0.56) // Emerald Green
+        case .learned: Color(red: 0.96, green: 0.78, blue: 0.22) // Warm Gold
+        case .retrying: Color(red: 1.00, green: 0.82, blue: 0.20) // Yellow
+        case .recovering: Color(red: 1.00, green: 0.54, blue: 0.16) // Orange
+        case .replanning: Color(red: 0.68, green: 0.42, blue: 1.00) // Purple
+        case .failed: Color(red: 1.00, green: 0.28, blue: 0.34) // Red
         }
     }
 
-    var isActive: Bool { self == .running || self == .retrying }
+    var isActive: Bool { self == .running || self == .retrying || self == .recovering || self == .replanning }
+    var isTerminalSuccess: Bool { self == .done || self == .evaluated || self == .verified || self == .learned }
+    var isTerminal: Bool { isTerminalSuccess || self == .failed || self == .skipped || self == .blocked }
+    var isCompleted: Bool { isTerminalSuccess || self == .failed || self == .skipped }
 }
 
 enum MachinePalette {
@@ -84,6 +97,40 @@ struct FlowNode: Identifiable, Equatable {
     var tokenLabel: String = ""
     var spendLabel: String = ""
     var forkedSubagents: Int = 0
+    var isRecoveryEdge: Bool = false
+    var failureCategory: String = ""
+    var recoveryStrategy: String = ""
+    var attemptHistory: [String] = []
+    var remainingBudgetLabel: String = ""
+    var checkpointLabel: String = ""
+    var verificationLabel: String = ""
+    var artifacts: [String] = []
+    var qualityScore: Double? = nil
+    var requestedModel: String = ""
+    var actualModel: String = ""
+    var providerID: String = ""
+    var attemptCount: Int = 1
+    var verificationStatus: String = "Pending"
+    var substitutionLineage: [String] = []
+
+    var wasSubstituted: Bool {
+        !requestedModel.isEmpty && !actualModel.isEmpty && requestedModel != actualModel
+    }
+    var appliedLessons: [String] = []
+    var agentContributionScore: Double? = nil
+    var baselineImprovementDelta: Double? = nil
+    var learningConfidence: Double? = nil
+    var runtimeKind: String = ""
+    var executionID: String = ""
+    var promptRevision: Int = 0
+    var promptHash: String = ""
+    var loopNumber: Int = 1
+    var evidenceClassification: String = "ESTIMATED"
+    var isDeterministicFallback: Bool = false
+    var fallbackReason: String = ""
+    var costUSD: Double? = nil
+    var costIsMeasured: Bool = false
+    var tokensAreMeasured: Bool = false
 
     var hostKey: String {
         if !machineID.isEmpty { return machineID }
@@ -94,6 +141,32 @@ struct FlowNode: Identifiable, Equatable {
     }
 }
 
+enum FlowExecutionPattern: String, CaseIterable, Identifiable, Codable, Sendable {
+    case parallelFanOut = "Parallel Fan-Out"
+    case loopAndExit = "Loop & Exit"
+    case competingModels = "Model Competition"
+    case sequentialChain = "Sequential Chain"
+
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .parallelFanOut: "arrow.triangle.branch"
+        case .loopAndExit: "arrow.triangle.2.circlepath"
+        case .competingModels: "trophy"
+        case .sequentialChain: "arrow.right.to.line"
+        }
+    }
+}
+
+struct FlowFeedbackLoopEdge: Equatable {
+    var fromID: String
+    var toID: String
+    var iteration: Int
+    var maxIterations: Int
+    var isActive: Bool
+}
+
 struct FlowGraph: Equatable {
     var nodes: [FlowNode]
     var sourceLabel: String
@@ -102,6 +175,7 @@ struct FlowGraph: Equatable {
     /// When the pump started pushing into the root nodes.
     var sourceActiveAt: Double?
     var isActive: Bool
+    var feedbackLoops: [FlowFeedbackLoopEdge] = []
 
     static let empty = FlowGraph(nodes: [], sourceLabel: "Idle", sourceActiveAt: nil, isActive: false)
     func node(_ id: String?) -> FlowNode? { nodes.first { $0.id == id } }
@@ -153,6 +227,21 @@ struct FlowLayout {
     func hit(_ p: CGPoint) -> String? {
         if hypot(p.x - pump.x, p.y - pump.y) <= pumpRadius + 6 { return Self.pumpID }
         return rects.first { $0.value.insetBy(dx: -6, dy: -6).contains(p) }?.key
+    }
+
+    func hitEdge(_ p: CGPoint, nodes: [FlowNode]) -> (fromID: String, toID: String)? {
+        for node in nodes {
+            guard let to = rects[node.id] else { continue }
+            let inlet = CGPoint(x: to.minX, y: to.midY)
+            for d in node.deps {
+                guard let from = rects[d] else { continue }
+                let out = CGPoint(x: from.maxX, y: from.midY)
+                if CanvasSpatialHitTester.distanceToBezier(point: p, from: out, to: inlet) <= 10.0 {
+                    return (d, node.id)
+                }
+            }
+        }
+        return nil
     }
 }
 
@@ -209,10 +298,12 @@ struct FlowCanvas<Popover: View>: View {
     var pumpHint: String? = nil
     @Binding var showPumpPopover: Bool
     @ViewBuilder var pumpPopover: () -> Popover
+    var onContextAction: ((String?, (fromID: String, toID: String)?, String) -> Void)? = nil
 
     @State private var drag: DragState?
     @State private var zoomStart: CGFloat?
     @State private var hovering: String?
+    @State private var hoveringEdge: (fromID: String, toID: String)?
 
     private struct DragState {
         var target: String?  // node id, pump id, or nil for panning
@@ -237,8 +328,74 @@ struct FlowCanvas<Popover: View>: View {
                     .onEnded { _ in zoomStart = nil })
                 .onContinuousHover { phase in
                     switch phase {
-                    case .active(let p): hovering = layout.hit(viewport.toWorld(p))
-                    case .ended: hovering = nil
+                    case .active(let p):
+                        let w = viewport.toWorld(p)
+                        hovering = layout.hit(w)
+                        hoveringEdge = hovering == nil ? layout.hitEdge(w, nodes: graph.nodes) : nil
+                    case .ended:
+                        hovering = nil
+                        hoveringEdge = nil
+                    }
+                }
+                .contextMenu {
+                    if let nodeID = hovering, nodeID != FlowLayout.pumpID,
+                       let node = graph.nodes.first(where: { $0.id == nodeID }) {
+                        let state: ContextObjectRuntimeState = node.status.isActive ? .running : (node.status == .failed ? .failed : .idle)
+                        let ctx = ContextActionContext(
+                            projectID: "Fleet",
+                            repositoryID: "Fleet",
+                            objectID: node.id,
+                            objectType: .workflowNode,
+                            objectState: state,
+                            objectDisplayName: node.title
+                        )
+                        ForEach(ContextMenuProvider.menu(for: ctx)) { item in
+                            Button(role: item.isDestructive ? .destructive : nil) {
+                                selection = node.id
+                                onContextAction?(node.id, nil, item.actionID)
+                            } label: {
+                                Label(item.title, systemImage: item.systemImage)
+                            }
+                            .disabled(!item.isEnabled)
+                        }
+                    } else if let edge = hoveringEdge {
+                        let ctx = ContextActionContext(
+                            projectID: "Fleet",
+                            repositoryID: "Fleet",
+                            objectID: "\(edge.fromID)->\(edge.toID)",
+                            objectType: .workflowConnection,
+                            objectState: .active,
+                            objectDisplayName: "\(edge.fromID) → \(edge.toID)"
+                        )
+                        ForEach(ContextMenuProvider.menu(for: ctx)) { item in
+                            Button(role: item.isDestructive ? .destructive : nil) {
+                                onContextAction?(nil, edge, item.actionID)
+                            } label: {
+                                Label(item.title, systemImage: item.systemImage)
+                            }
+                        }
+                    } else {
+                        let ctx = ContextActionContext(
+                            projectID: "Fleet",
+                            repositoryID: "Fleet",
+                            objectID: "flow-canvas",
+                            objectType: .emptyCanvas,
+                            objectState: .ready,
+                            objectDisplayName: "Flow Canvas"
+                        )
+                        ForEach(ContextMenuProvider.menu(for: ctx)) { item in
+                            Button {
+                                if item.actionID == "emptyCanvas.resetView" || item.actionID == "emptyCanvas.fitToScreen" {
+                                    viewport.pan = .zero
+                                    viewport.zoom = 1.0
+                                } else if item.actionID == "emptyCanvas.arrange" {
+                                    viewport.offsets = [:]
+                                }
+                                onContextAction?(nil, nil, item.actionID)
+                            } label: {
+                                Label(item.title, systemImage: item.systemImage)
+                            }
+                        }
                     }
                 }
                 .overlay(alignment: .topLeading) {
@@ -325,6 +482,11 @@ struct FlowCanvas<Popover: View>: View {
             }
         }
         drawPump(&ctx, at: layout.pump, radius: layout.pumpRadius)
+        for loop in graph.feedbackLoops {
+            if let fromR = layout.rects[loop.fromID], let toR = layout.rects[loop.toID] {
+                drawFeedbackLoop(&ctx, edge: loop, from: fromR, to: toR)
+            }
+        }
         for node in graph.nodes {
             if let r = layout.rects[node.id] { drawBlock(&ctx, node: node, rect: r) }
         }
@@ -343,20 +505,27 @@ struct FlowCanvas<Popover: View>: View {
         guard appear > 0 else { return }
         let path = bz.path
         ctx.opacity = appear
-        ctx.stroke(path, with: .color(Color(white: 0.17)), style: StrokeStyle(lineWidth: 17, lineCap: .round))
-        ctx.stroke(path, with: .color(Color(white: 0.055)), style: StrokeStyle(lineWidth: 13, lineCap: .round))
+        if target.isRecoveryEdge {
+            ctx.stroke(path, with: .color(Color.orange.opacity(0.45)),
+                       style: StrokeStyle(lineWidth: 12, lineCap: .round, dash: [8, 6]))
+        } else {
+            ctx.stroke(path, with: .color(Color(white: 0.17)), style: StrokeStyle(lineWidth: 17, lineCap: .round))
+            ctx.stroke(path, with: .color(Color(white: 0.055)), style: StrokeStyle(lineWidth: 13, lineCap: .round))
+        }
 
-        if let activatedAt, target.status != .skipped {
+        if let activatedAt, target.status != .skipped, target.status != .blocked {
             let fill = CGFloat(min(1, max(0, (now - activatedAt) / 0.9)))
             let (color, speed, intensity): (Color, Double, Double) = {
                 switch target.status {
                 case .running: (FlowStatus.running.color, 90, 1)
                 case .retrying: (FlowStatus.retrying.color, 70, 1)
+                case .recovering: (FlowStatus.recovering.color, 60, 1)
+                case .replanning: (FlowStatus.replanning.color, 55, 1)
                 case .failed: (FlowStatus.failed.color, 0, 0.55 + 0.45 * abs(sin(clock * 5)))
-                case .done: (FlowStatus.done.color, 14, 0.45)
-                case .chosen: (FlowStatus.chosen.color, 18, 0.55)
+                case .done, .evaluated, .verified, .learned: (target.status.color, 0, 0.45)
+                case .chosen: (FlowStatus.chosen.color, graph.isActive ? 18 : 0, 0.55)
                 case .potential: (FlowStatus.potential.color, 0, 0.15)
-                case .queued, .skipped: (FlowStatus.running.color, 4, 0.4) // pooled, waiting
+                case .queued, .skipped, .blocked: (FlowStatus.running.color, 0, 0.4) // pooled, waiting
                 }
             }()
             if fill > 0 {
@@ -447,16 +616,16 @@ struct FlowCanvas<Popover: View>: View {
         ctx.fill(shape, with: .color(Color(red: 0.065, green: 0.075, blue: 0.10)))
 
         let level: Double = switch node.status {
-        case .done: 1
-        case .running, .retrying: node.progress ?? (0.4 + 0.08 * sin(clock * 2))
+        case .done, .evaluated, .verified, .learned: 1
+        case .running, .retrying, .recovering, .replanning: node.progress ?? (0.4 + 0.08 * sin(clock * 2))
         case .failed: node.progress ?? 0.5
-        case .potential, .chosen, .queued, .skipped: 0
+        case .potential, .chosen, .queued, .skipped, .blocked: 0
         }
         if level > 0 {
             var inner = ctx
             inner.clip(to: shape)
             let y0 = r.maxY - r.height * CGFloat(level)
-            let amp: CGFloat = node.status.isActive ? 2.6 : 0.8
+            let amp: CGFloat = (node.status.isActive && graph.isActive) ? 2.6 : 0
             var wave = Path()
             wave.move(to: CGPoint(x: r.minX, y: r.maxY))
             for x in stride(from: r.minX, through: r.maxX, by: 4) {
@@ -500,10 +669,24 @@ struct FlowCanvas<Popover: View>: View {
                     .font(.system(size: 11, design: .monospaced)).foregroundColor(.white.opacity(0.5)),
                  at: CGPoint(x: r.minX + 14, y: r.minY + 33), anchor: .leading)
         let label = Text(node.status.label).font(.system(size: 11, weight: .medium)).foregroundColor(col)
-        let detail = Text(node.detail.isEmpty ? "" : "  " + Self.clip(node.detail, Int(r.width / 6.8) - 9))
+        let detail = Text(node.detail.isEmpty ? "" : "  " + Self.clip(node.detail, Int(r.width / 6.8) - 13))
             .font(.system(size: 11, design: .monospaced)).foregroundColor(.white.opacity(0.6))
         let status = Text("\(label)\(detail)")
         ctx.draw(status, at: CGPoint(x: r.minX + 14, y: r.minY + 50), anchor: .leading)
+
+        if node.status.isActive, let started = node.startedAt {
+            let elapsedText = String(format: "%.1fs", max(0, now - started))
+            ctx.draw(Text(elapsedText).font(.system(size: 9.5, weight: .semibold, design: .monospaced)).foregroundColor(col),
+                     at: CGPoint(x: r.maxX - 12, y: r.minY + 50), anchor: .trailing)
+        } else if node.status == .done || node.status == .verified {
+            let durText: String = if let s = node.startedAt, let e = node.finishedAt {
+                String(format: "✓ %.1fs", max(0.1, e - s))
+            } else {
+                "✓ Done"
+            }
+            ctx.draw(Text(durText).font(.system(size: 9.5, weight: .semibold, design: .monospaced)).foregroundColor(FlowStatus.done.color),
+                     at: CGPoint(x: r.maxX - 12, y: r.minY + 50), anchor: .trailing)
+        }
         let telemetryParts = [node.memoryLabel, node.gpuLabel, node.tokenLabel, node.spendLabel].filter { !$0.isEmpty }
         if !telemetryParts.isEmpty {
             let barRect = CGRect(x: r.minX + 14, y: r.minY + 66, width: r.width - 28, height: 3)
@@ -517,7 +700,118 @@ struct FlowCanvas<Popover: View>: View {
                         .font(.system(size: 9.5, design: .monospaced)).foregroundColor(.white.opacity(0.65)),
                      at: CGPoint(x: r.minX + 14, y: r.minY + 78), anchor: .leading)
         }
+        drawSubagentSatellites(&ctx, node: node, rect: r, color: col, machineColor: machineColor)
+        if node.wasSubstituted {
+            let sRect = CGRect(x: r.maxX - 52, y: r.maxY - 18, width: 44, height: 13)
+            ctx.fill(Path(roundedRect: sRect, cornerRadius: 4), with: .color(.orange.opacity(0.28)))
+            ctx.stroke(Path(roundedRect: sRect, cornerRadius: 4), with: .color(.orange.opacity(0.8)), lineWidth: 0.8)
+            ctx.draw(Text("SUB×\(node.attemptCount)").font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundColor(.orange),
+                     at: CGPoint(x: sRect.midX, y: sRect.midY))
+        }
         ctx.opacity = 1
+    }
+
+    private func drawFeedbackLoop(_ ctx: inout GraphicsContext, edge: FlowFeedbackLoopEdge, from: CGRect, to: CGRect) {
+        let start = CGPoint(x: from.midX, y: from.minY)
+        let end = CGPoint(x: to.midX, y: to.minY)
+        let archY = min(from.minY, to.minY) - 64
+        var path = Path()
+        path.move(to: start)
+        path.addCurve(to: end, control1: CGPoint(x: start.x, y: archY), control2: CGPoint(x: end.x, y: archY))
+
+        let loopColor = edge.isActive ? Color(red: 0.68, green: 0.42, blue: 1.00) : FlowStatus.done.color
+        ctx.drawLayer { l in
+            l.addFilter(.blur(radius: 6))
+            l.stroke(path, with: .color(loopColor.opacity(edge.isActive ? 0.45 : 0.2)),
+                     style: StrokeStyle(lineWidth: 10, lineCap: .round))
+        }
+        ctx.stroke(path, with: .color(loopColor.opacity(0.7)),
+                   style: StrokeStyle(lineWidth: 3.5, lineCap: .round, dash: [8, 8],
+                                      dashPhase: edge.isActive ? CGFloat(-clock * 52) : 0))
+
+        if edge.isActive {
+            for k in 0..<2 {
+                let t = CGFloat((clock * 0.42 + Double(k) * 0.5).truncatingRemainder(dividingBy: 1.0))
+                let u = 1 - t
+                let c1 = CGPoint(x: start.x, y: archY)
+                let c2 = CGPoint(x: end.x, y: archY)
+                let pt = CGPoint(
+                    x: u*u*u*start.x + 3*u*u*t*c1.x + 3*u*t*t*c2.x + t*t*t*end.x,
+                    y: u*u*u*start.y + 3*u*u*t*c1.y + 3*u*t*t*c2.y + t*t*t*end.y
+                )
+                ctx.fill(Path(ellipseIn: CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8)), with: .color(.white))
+            }
+        }
+
+        let midPt = CGPoint(x: (start.x + end.x) / 2, y: archY + 12)
+        let badge = "LOOP \(edge.iteration)/\(edge.maxIterations) → EXIT GATE"
+        let badgeRect = CGRect(x: midPt.x - 78, y: midPt.y - 10, width: 156, height: 20)
+        ctx.fill(Path(roundedRect: badgeRect, cornerRadius: 10), with: .color(Color(red: 0.08, green: 0.09, blue: 0.14)))
+        ctx.stroke(Path(roundedRect: badgeRect, cornerRadius: 10), with: .color(loopColor.opacity(0.85)), lineWidth: 1.1)
+        ctx.draw(Text(badge).font(.system(size: 9.5, weight: .bold, design: .monospaced)).foregroundColor(loopColor),
+                 at: CGPoint(x: badgeRect.midX, y: badgeRect.midY))
+    }
+
+    private func drawSubagentSatellites(_ ctx: inout GraphicsContext, node: FlowNode, rect r: CGRect, color: Color, machineColor: Color) {
+        guard node.id != "result" else { return }
+        let count: Int = if node.forkedSubagents > 0 {
+            min(6, max(1, node.forkedSubagents))
+        } else if node.status != .potential {
+            2
+        } else {
+            1
+        }
+
+        let isMoving = node.status.isActive && graph.isActive && !node.status.isCompleted
+        let rx = r.width * 0.54 + 13
+        let ry = r.height * 0.56 + 13
+        let orbitSpeed = isMoving ? 1.45 : 0.0
+        var points: [CGPoint] = []
+
+        for k in 0..<count {
+            let baseAngle = (Double(k) / Double(count)) * (.pi * 2)
+            let theta = isMoving ? (baseAngle + clock * orbitSpeed) : baseAngle
+            let radialPulse = isMoving ? 3.5 * sin(clock * 3.2 + Double(k) * 1.9) : 0.0
+            let px = r.midX + cos(theta) * (rx + radialPulse)
+            let py = r.midY + sin(theta) * (ry + radialPulse)
+            points.append(CGPoint(x: px, y: py))
+        }
+
+        // Reticulated mesh filaments connecting satellites to box perimeter & neighboring satellites
+        for (k, pt) in points.enumerated() {
+            let anchor = CGPoint(
+                x: min(r.maxX, max(r.minX, pt.x)),
+                y: min(r.maxY, max(r.minY, pt.y))
+            )
+            var tether = Path()
+            tether.move(to: anchor)
+            tether.addLine(to: pt)
+            ctx.stroke(tether, with: .color(machineColor.opacity(isMoving ? 0.55 : 0.26)),
+                       style: StrokeStyle(lineWidth: 0.9, dash: [2.5, 2.5], dashPhase: isMoving ? CGFloat(-clock * 18) : 0))
+
+            if points.count > 1 {
+                let nextPt = points[(k + 1) % points.count]
+                var mesh = Path()
+                mesh.move(to: pt)
+                mesh.addLine(to: nextPt)
+                ctx.stroke(mesh, with: .color(color.opacity(isMoving ? 0.32 : 0.14)), lineWidth: 0.7)
+            }
+
+            let orbR: CGFloat = isMoving ? 5.5 : 4.2
+            if isMoving {
+                ctx.drawLayer { l in
+                    l.addFilter(.blur(radius: 3))
+                    l.fill(Path(ellipseIn: CGRect(x: pt.x - orbR - 1.5, y: pt.y - orbR - 1.5, width: (orbR + 1.5) * 2, height: (orbR + 1.5) * 2)),
+                           with: .color(machineColor.opacity(0.65)))
+                }
+            }
+            ctx.fill(Path(ellipseIn: CGRect(x: pt.x - orbR, y: pt.y - orbR, width: orbR * 2, height: orbR * 2)),
+                     with: .color(Color(red: 0.08, green: 0.10, blue: 0.15)))
+            ctx.stroke(Path(ellipseIn: CGRect(x: pt.x - orbR, y: pt.y - orbR, width: orbR * 2, height: orbR * 2)),
+                       with: .color(machineColor.opacity(node.status == .potential ? 0.45 : 0.9)), lineWidth: 1.2)
+            ctx.fill(Path(ellipseIn: CGRect(x: pt.x - 1.8, y: pt.y - 1.8, width: 3.6, height: 3.6)),
+                     with: .color(isMoving ? .white : machineColor.opacity(0.8)))
+        }
     }
 
     static func clip(_ s: String, _ n: Int) -> String { FlowText.clip(s, n) }

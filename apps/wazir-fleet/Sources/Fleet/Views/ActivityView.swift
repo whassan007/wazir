@@ -72,8 +72,12 @@ struct OperationRow: View {
                 if op.dryRun { Chip(text: "dry run", color: .blue) }
                 Text(op.startedAt, style: .time).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                if op.phase == .running, let p = op.overallProgress {
-                    ProgressView(value: p).frame(width: 70)
+                if op.phase == .running {
+                    let q = op.progressQuantification()
+                    Text(q.formatted)
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.blue)
+                    ProgressView(value: q.fractionComplete).frame(width: 70)
                 }
             }
         }
@@ -94,6 +98,10 @@ struct OperationDetail: View {
                     Text(op.plan.summary).font(.headline)
                     HStack(spacing: 8) {
                         Text(op.phase.label).foregroundStyle(op.phase.color)
+                        if op.phase == .running {
+                            Text("· \(op.progressQuantification().formatted)")
+                                .foregroundStyle(.blue)
+                        }
                         if op.dryRun { Text("· dry run") }
                         if let end = op.finishedAt {
                             Text("· \(String(format: "%.1fs", end.timeIntervalSince(op.startedAt)))")
@@ -109,13 +117,23 @@ struct OperationDetail: View {
             if case .failed(let why) = op.phase {
                 Text(why).font(.callout).foregroundStyle(.red).textSelection(.enabled)
             }
-            if let p = op.overallProgress, op.phase == .running {
-                ProgressView(value: p)
+            if op.phase == .running {
+                let q = op.progressQuantification()
+                HStack(spacing: 8) {
+                    ProgressView(value: q.fractionComplete)
+                    Text(q.formatted)
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.blue)
+                }
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(op.plan.steps) { step in
-                    StepRow(step: step, status: op.steps[step.id] ?? .pending)
+                    StepRow(
+                        step: step,
+                        status: op.steps[step.id] ?? .pending,
+                        quantification: op.stepProgressQuantification(for: step.id)
+                    )
                 }
             }
 
@@ -165,6 +183,7 @@ struct OperationDetail: View {
 struct StepRow: View {
     var step: PlanStep
     var status: StepStatus
+    var quantification: TaskProgressQuantification? = nil
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -174,7 +193,16 @@ struct StepRow: View {
                 switch status {
                 case .running(let p, let detail):
                     HStack {
-                        if let p { ProgressView(value: p).frame(maxWidth: 260) } else { ProgressView().controlSize(.mini) }
+                        if let frac = quantification?.fractionComplete ?? p {
+                            ProgressView(value: frac).frame(maxWidth: 220)
+                        } else {
+                            ProgressView().controlSize(.mini)
+                        }
+                        if let q = quantification {
+                            Text(q.formatted)
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(.blue)
+                        }
                         if let detail { Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1) }
                     }
                 case .failed(let m): Text(m).font(.caption).foregroundStyle(.red).textSelection(.enabled)

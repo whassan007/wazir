@@ -86,3 +86,59 @@ public struct SyntheticDataEngineeringExtension: FleetExtensionPlugin {
 
     public func registerCustomCommands() -> [String] { ["etl-repair"] }
 }
+
+/// Generic reference extension demonstrating the complete 12-interface Fleet Core extension lifecycle (Section 20).
+public struct GenericDomainReferenceExtension: FleetExtensionPlugin {
+    public let manifest = FleetExtensionManifest(
+        id: "reference.generic-domain",
+        name: "Generic Domain Reference Extension",
+        version: "1.0.0",
+        permissions: Set(ExtensionPermission.allCases)
+    )
+
+    public init() {}
+
+    public func registerWorkflows() -> [WorkflowSpecification] {
+        [
+            WorkflowSpecification(
+                id: "reference.domain.verify",
+                objective: "Generic domain verification workflow",
+                inputs: ["domainArtifact"],
+                outputs: ["validationReport"],
+                stages: [
+                    WorkflowStage(id: "classify", title: "Classify Domain Artifact", promptTemplate: "Classify input"),
+                    WorkflowStage(id: "evaluate", title: "Evaluate Criteria", promptTemplate: "Score against rubric", dependsOn: ["classify"])
+                ],
+                rubricID: "reference.domain.rubric"
+            )
+        ]
+    }
+
+    public func registerRubrics() -> [EvaluationRubric] {
+        [
+            EvaluationRubric(
+                id: "reference.domain.rubric",
+                title: "Generic Domain Quality Rubric",
+                criteria: [
+                    RubricCriterion(id: "completeness", name: "Completeness", weight: 0.5, minimumPassingScore: 0.8),
+                    RubricCriterion(id: "safety_gate", name: "Safety Compliance", weight: 0.5, minimumPassingScore: 1.0, isNonNegotiableGate: true)
+                ]
+            )
+        ]
+    }
+
+    public func registerCustomCommands() -> [String] { ["domain-verify"] }
+    public func registerTaskCategories() -> [String] { ["domain_classification", "domain_audit"] }
+    public func registerModelProviderIDs() -> [String] { ["reference_local_provider"] }
+    public func registerWorkerAdapterIDs() -> [String] { ["reference_worker_adapter"] }
+    public func registerOrchestrationPatterns() -> [ComposableWorkflowGraph] { [PatternRegistry.defaultGraph(for: .plannerExecutorReviewer)] }
+    public func registerImprovementStrategies() -> [String] { ["domain_targeted_repair"] }
+    public func registerKnowledgeSources() -> [String] { ["domain_specification_kb"] }
+    public func registerArtifactTypes() -> [String] { ["domain_validation_report"] }
+    public func registerVisualizationPanels() -> [String] { ["DomainQualityMatrixPanel"] }
+    public func registerProjectPolicies() -> [PolicyRule] {
+        [PolicyRule(id: "reference.domain.policy", scope: .project, category: .evaluation, title: "Require domain rubric pass", mandatory: true)]
+    }
+    public func registerEventTriggers() -> [String] { ["on_domain_artifact_updated"] }
+    public func registerReleaseGates() -> [String] { ["domain_safety_release_gate"] }
+}

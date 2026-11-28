@@ -260,11 +260,32 @@ public struct HostConfig: Codable, Sendable, Hashable, Identifiable {
         return out
     }
 
-    /// Candidate addresses in preference order.
+    /// True if this host uses Tailscale for reachability, SSH, or runtime endpoints.
+    public var reliesOnTailscaleForExecution: Bool {
+        if let tsIP = tailscaleIP, !tsIP.isEmpty { return true }
+        if let tsName = tailscaleName, !tsName.isEmpty { return true }
+        if !isLocal && (lanIP == nil || lanIP?.isEmpty == true) { return true }
+        return runtimes.contains { rt in
+            guard let url = rt.baseURL?.lowercased() else { return false }
+            return url.contains(".ts.net") || url.contains("100.")
+        }
+    }
+
+    /// True if this remote host has no direct LAN fallback and can only be reached via Tailscale.
+    public var isTailscaleExclusive: Bool {
+        !isLocal && (lanIP == nil || lanIP?.isEmpty == true) && reliesOnTailscaleForExecution
+    }
+
+    /// Candidate addresses in preference order (discovered live Tailscale IPv4 first when available).
     public var candidateAddresses: [String] {
+        candidateAddresses(with: nil)
+    }
+
+    public func candidateAddresses(with state: HostState?) -> [String] {
         if isLocal { return ["127.0.0.1"] }
         var out: [String] = []
-        for a in [tailscaleIP, lanIP] {
+        let liveTS = state?.tailscale?.ipv4Address
+        for a in [liveTS, tailscaleIP, lanIP] {
             if let a, !a.isEmpty, !out.contains(a) { out.append(a) }
         }
         return out
@@ -284,6 +305,8 @@ public struct FleetConfig: Codable, Sendable, Hashable {
     public var pollIntervalSeconds: Double
     /// When true, plans default to dry-run; live execution must be chosen explicitly.
     public var dryRunByDefault: Bool
+    /// When true, non-destructive commands and Flow workflows auto-run without pausing for confirmation.
+    public var autoRunByDefault: Bool
     public var sshConnectTimeoutSeconds: Int
     public var httpTimeoutSeconds: Double
     /// Look up Ollama registry manifests to validate names and estimate download size.
@@ -294,12 +317,14 @@ public struct FleetConfig: Codable, Sendable, Hashable {
     public var cloudServices: [CloudServicePlanConfig]
 
     public init(hosts: [HostConfig], pollIntervalSeconds: Double = 30, dryRunByDefault: Bool = true,
+                autoRunByDefault: Bool = true,
                 sshConnectTimeoutSeconds: Int = 5, httpTimeoutSeconds: Double = 4, registryLookup: Bool = true,
                 largeDownloadWarningGB: Double = 10,
                 cloudServices: [CloudServicePlanConfig] = CloudServicePlanConfig.defaultServices) {
         self.hosts = hosts
         self.pollIntervalSeconds = pollIntervalSeconds
         self.dryRunByDefault = dryRunByDefault
+        self.autoRunByDefault = autoRunByDefault
         self.sshConnectTimeoutSeconds = sshConnectTimeoutSeconds
         self.httpTimeoutSeconds = httpTimeoutSeconds
         self.registryLookup = registryLookup
@@ -308,7 +333,7 @@ public struct FleetConfig: Codable, Sendable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case hosts, pollIntervalSeconds, dryRunByDefault, sshConnectTimeoutSeconds, httpTimeoutSeconds,
+        case hosts, pollIntervalSeconds, dryRunByDefault, autoRunByDefault, sshConnectTimeoutSeconds, httpTimeoutSeconds,
              registryLookup, largeDownloadWarningGB, cloudServices
     }
 
@@ -318,6 +343,7 @@ public struct FleetConfig: Codable, Sendable, Hashable {
             hosts: try c.decodeIfPresent([HostConfig].self, forKey: .hosts) ?? [],
             pollIntervalSeconds: try c.decodeIfPresent(Double.self, forKey: .pollIntervalSeconds) ?? 30,
             dryRunByDefault: try c.decodeIfPresent(Bool.self, forKey: .dryRunByDefault) ?? true,
+            autoRunByDefault: try c.decodeIfPresent(Bool.self, forKey: .autoRunByDefault) ?? true,
             sshConnectTimeoutSeconds: try c.decodeIfPresent(Int.self, forKey: .sshConnectTimeoutSeconds) ?? 5,
             httpTimeoutSeconds: try c.decodeIfPresent(Double.self, forKey: .httpTimeoutSeconds) ?? 4,
             registryLookup: try c.decodeIfPresent(Bool.self, forKey: .registryLookup) ?? true,

@@ -5,6 +5,9 @@ import Foundation
 struct FleetCLIMain {
     static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
+        if args.first == "objective" {
+            exit(await ObjectiveCommand.run(Array(args.dropFirst())))
+        }
         let jsonMode = args.contains("--json")
         let filtered = args.filter { $0 != "--json" }
         let input = filtered.joined(separator: " ")

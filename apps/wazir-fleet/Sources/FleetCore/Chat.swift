@@ -93,7 +93,7 @@ public struct ChatClient: Sendable {
     public init() {}
 
     public static func requestBody(model: String, messages: [ChatMessage], maxTokens: Int,
-                                   temperature: Double) throws -> Data {
+                                   temperature: Double, reasoningEffort: String? = nil) throws -> Data {
         struct Body: Encodable {
             struct StreamOptions: Encodable { var include_usage = true }
             var model: String
@@ -102,15 +102,17 @@ public struct ChatClient: Sendable {
             var max_tokens: Int
             var temperature: Double
             var stream_options = StreamOptions()
+            /// Omitted when nil, so servers that don't know the field never see it.
+            var reasoning_effort: String?
         }
         return try JSONEncoder().encode(Body(model: model, messages: messages, max_tokens: maxTokens,
-                                             temperature: temperature))
+                                             temperature: temperature, reasoning_effort: reasoningEffort))
     }
 
     /// Streams a chat completion from `{base}/v1/chat/completions`. Cancelling the consuming
     /// task cancels the request.
     public func stream(base: URL, model: String, messages: [ChatMessage], maxTokens: Int = 1024,
-                       temperature: Double = 0.4) -> AsyncThrowingStream<ChatEvent, Error> {
+                       temperature: Double = 0.4, reasoningEffort: String? = nil) -> AsyncThrowingStream<ChatEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -119,7 +121,7 @@ public struct ChatClient: Sendable {
                     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     req.httpBody = try Self.requestBody(model: model, messages: messages, maxTokens: maxTokens,
-                                                        temperature: temperature)
+                                                        temperature: temperature, reasoningEffort: reasoningEffort)
                     // Model loads can take minutes before the first token.
                     req.timeoutInterval = 600
                     let (bytes, resp) = try await HTTPClient.longRunning.bytes(for: req)
@@ -180,18 +182,18 @@ public enum AgentPrompts {
     }
 
     public static func worker(goal: String, subtask: Subtask) -> [ChatMessage] {
-        [.system("You are a focused specialist on a team of AI agents. Do only your subtask. Be concrete and concise: at most about 200 words."),
+        [.system("You are a focused specialist on a team of AI agents. Do only your subtask. Be concrete and concise: at most about 200 words. " + executionRule),
          .user("Overall goal: \(goal)\n\nYour subtask (\(subtask.title)): \(subtask.task)")]
     }
 
     public static func synthesizer(goal: String, findings: [(Subtask, String)]) -> [ChatMessage] {
         let body = findings.map { "## \($0.0.title)\n\($0.1)" }.joined(separator: "\n\n")
-        return [.system("You are the synthesizer. Merge the team's findings into one coherent, well-structured answer to the goal. Remove repetition; keep specifics."),
+        return [.system("You are the synthesizer. Merge the team's findings into one coherent, well-structured answer to the goal. Remove repetition; keep specifics. " + executionRule),
                 .user("Goal: \(goal)\n\nFindings:\n\n\(body)")]
     }
 
     public static func critic(goal: String, draft: String) -> [ChatMessage] {
-        [.system("You are the critic. Check the draft for gaps, errors and unsupported claims, fix them, and reply with only the improved final answer."),
+        [.system("You are the critic. Check the draft for gaps, errors and unsupported claims, fix them, and reply with only the improved final answer. " + executionRule),
          .user("Goal: \(goal)\n\nDraft:\n\n\(draft)")]
     }
 
@@ -259,7 +261,7 @@ public enum AgentPrompts {
         var out: [Subtask] = []
         for raw in text.split(whereSeparator: \.isNewline) {
             var line = raw.trimmingCharacters(in: .whitespaces)
-            if let m = line.firstMatch(of: /^#{1,4}\s*(\d+[.)]|Workstream\s*\d+[:.]?)?\s*/i) {
+            if let m = line.firstMatch(of: /^#{1,4}\s*(\d+[.)]|[Ww]orkstream\s*\d+[:.]?)?\s*/) {
                 line.removeSubrange(m.range)
             } else if let m = line.firstMatch(of: /^(\d+[.)]|[-*•])\s+/) {
                 line.removeSubrange(m.range)
@@ -319,7 +321,7 @@ public enum AgentPrompts {
         ]
     }
 
-    private static func extractBalancedJSON(in text: String, openChar: Character, closeChar: Character) -> [String] {
+    static func extractBalancedJSON(in text: String, openChar: Character, closeChar: Character) -> [String] {
         var results: [String] = []
         var depth = 0
         var start: String.Index?

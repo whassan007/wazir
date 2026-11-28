@@ -90,6 +90,21 @@ final class Once<T: Sendable>: @unchecked Sendable {
 
 // MARK: - Tailscale
 
+public struct TailscaleStatusSnapshot: Sendable, Equatable {
+    public var version: String?
+    public var backendState: TailscaleDaemonBackendState
+    public var haveNodeKey: Bool
+    public var authURL: String?
+    public var magicDNSSuffix: String?
+    public var tailnetName: String?
+    public var healthWarnings: [String]
+    public var peers: [TailscalePeer]
+
+    public var isLocalNodeAuthenticated: Bool {
+        backendState == .running && haveNodeKey && (authURL == nil || authURL?.isEmpty == true)
+    }
+}
+
 public enum TailscaleStatus {
     static let candidates = [
         "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
@@ -97,17 +112,40 @@ public enum TailscaleStatus {
         "/usr/local/bin/tailscale",
     ]
 
+    /// Resolves symlinks so `/opt/homebrew/bin/tailscale` runs via the real `.app` bundle binary
+    /// and avoids `Tailscale/BundleIdentifiers.swift:47: Fatal error`.
+    public static func resolvedExecutablePath() -> String? {
+        let fm = FileManager.default
+        var seen = Set<String>()
+        for candidate in candidates where fm.isExecutableFile(atPath: candidate) {
+            let resolved = URL(fileURLWithPath: candidate).resolvingSymlinksInPath().path
+            if fm.isExecutableFile(atPath: resolved), seen.insert(resolved).inserted {
+                return resolved
+            }
+        }
+        return nil
+    }
+
     public static func fetch(timeout: TimeInterval = 5) async throws(FleetError) -> [TailscalePeer] {
+        try await fetchSnapshot(timeout: timeout).peers
+    }
+
+    public static func fetchSnapshot(timeout: TimeInterval = 5) async throws(FleetError) -> TailscaleStatusSnapshot {
         let fm = FileManager.default
         var lastError = FleetError("Tailscale CLI not found")
-        for path in candidates where fm.isExecutableFile(atPath: path) {
+        var tried = Set<String>()
+        for candidate in candidates where fm.isExecutableFile(atPath: candidate) {
+            let resolved = URL(fileURLWithPath: candidate).resolvingSymlinksInPath().path
+            guard tried.insert(resolved).inserted else { continue }
             do {
-                let r = try await ProcessRunner.capture(path, ["status", "--json"], timeout: timeout)
-                guard r.status == 0 else {
+                let r = try await ProcessRunner.capture(resolved, ["status", "--json"], timeout: timeout)
+                guard r.status == 0 || !r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     lastError = FleetError("tailscale status failed: \(r.stderr.split(separator: "\n").first ?? "exit \(r.status)")")
                     continue
                 }
-                return try parse(Data(r.stdout.utf8))
+                if !r.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return try parseSnapshot(Data(r.stdout.utf8))
+                }
             } catch {
                 lastError = error
             }
@@ -115,32 +153,306 @@ public enum TailscaleStatus {
         throw lastError
     }
 
+    @discardableResult
+    public static func bringUp(timeout: TimeInterval = 6) async -> Bool {
+        guard let exe = resolvedExecutablePath() else { return false }
+        guard let r = try? await ProcessRunner.capture(exe, ["up", "--timeout=4s"], timeout: timeout) else {
+            return false
+        }
+        return r.status == 0
+    }
+
     struct Status: Decodable {
+        struct CurrentTailnet: Decodable {
+            var Name: String?
+            var MagicDNSSuffix: String?
+        }
         struct Node: Decodable {
+            var ID: String?
             var HostName: String?
             var DNSName: String?
             var TailscaleIPs: [String]?
             var Online: Bool?
             var LastSeen: String?
+            var LastHandshake: String?
             var OS: String?
+            var Expired: Bool?
+            var KeyExpiry: String?
+            var InNetworkMap: Bool?
+            var Active: Bool?
+            var Relay: String?
         }
+        var Version: String?
+        var BackendState: String?
+        var HaveNodeKey: Bool?
+        var AuthURL: String?
+        var MagicDNSSuffix: String?
+        var CurrentTailnet: CurrentTailnet?
+        var Health: [String]?
         var `Self`: Node?
         var Peer: [String: Node]?
     }
 
     public static func parse(_ data: Data) throws(FleetError) -> [TailscalePeer] {
+        try parseSnapshot(data).peers
+    }
+
+    public static func parseSnapshot(_ data: Data) throws(FleetError) -> TailscaleStatusSnapshot {
         let s: Status
         do { s = try JSONDecoder().decode(Status.self, from: data) } catch {
             throw FleetError("Unreadable tailscale status JSON")
         }
+        func validDate(_ raw: String?) -> Date? {
+            raw.flatMap(ISODate.parse).flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
+        }
         func peer(_ n: Status.Node, isSelf: Bool) -> TailscalePeer {
-            let seen = n.LastSeen.flatMap(ISODate.parse).flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
-            return TailscalePeer(hostName: n.HostName ?? "?", dnsName: n.DNSName, ips: n.TailscaleIPs ?? [],
-                                 online: isSelf ? true : (n.Online ?? false), lastSeen: seen, os: n.OS, isSelf: isSelf)
+            TailscalePeer(
+                hostName: n.HostName ?? "?",
+                dnsName: n.DNSName,
+                ips: n.TailscaleIPs ?? [],
+                online: isSelf ? true : (n.Online ?? false),
+                lastSeen: validDate(n.LastSeen),
+                os: n.OS,
+                isSelf: isSelf,
+                nodeID: n.ID,
+                expired: n.Expired ?? false,
+                keyExpiry: validDate(n.KeyExpiry),
+                inNetworkMap: n.InNetworkMap ?? true,
+                active: n.Active ?? false,
+                relay: n.Relay,
+                lastHandshake: validDate(n.LastHandshake)
+            )
         }
         var out = (s.Peer ?? [:]).values.map { peer($0, isSelf: false) }
         if let me = s.Self { out.append(peer(me, isSelf: true)) }
-        return out.sorted { $0.hostName < $1.hostName }
+        let sortedPeers = out.sorted { $0.hostName < $1.hostName }
+        let backend = TailscaleDaemonBackendState(rawBackendString: s.BackendState)
+        let authURL = (s.AuthURL?.isEmpty == false) ? s.AuthURL : nil
+        return TailscaleStatusSnapshot(
+            version: s.Version,
+            backendState: backend,
+            haveNodeKey: s.HaveNodeKey ?? (s.Self != nil),
+            authURL: authURL,
+            magicDNSSuffix: s.MagicDNSSuffix ?? s.CurrentTailnet?.MagicDNSSuffix,
+            tailnetName: s.CurrentTailnet?.Name,
+            healthWarnings: s.Health ?? [],
+            peers: sortedPeers
+        )
+    }
+}
+
+public enum TailscaleWakeAuthenticationEngine {
+    /// Matches a configured host against live Tailscale peers using IP, exact DNS/host name,
+    /// alias/prefix matching (e.g. `gx10` -> `gx10-36bb`, `rtx` -> `rtx-ali-desktop`),
+    /// and typo-tolerant short hostname matching (e.g. `jetson` <-> `jeston`).
+    public static func matchPeer(
+        peers: [TailscalePeer],
+        tailscaleIP: String?,
+        tailscaleName: String?,
+        allNames: [String],
+        isLocal: Bool
+    ) -> TailscalePeer? {
+        if isLocal, let selfPeer = peers.first(where: { $0.isSelf }) {
+            return selfPeer
+        }
+        if let ip = tailscaleIP, !ip.isEmpty, let byIP = peers.first(where: { $0.ips.contains(ip) }) {
+            return byIP
+        }
+        var searchTokens: [String] = []
+        if let tsName = tailscaleName?.lowercased(), !tsName.isEmpty {
+            searchTokens.append(tsName)
+        }
+        for name in allNames where !searchTokens.contains(name.lowercased()) {
+            searchTokens.append(name.lowercased())
+        }
+
+        // 1. Exact hostName or DNS short name match
+        for token in searchTokens {
+            if let exact = peers.first(where: {
+                let h = $0.hostName.lowercased()
+                let d = $0.dnsShortName?.lowercased() ?? ""
+                return h == token || d == token
+            }) {
+                return exact
+            }
+        }
+        // 2. Prefix / hyphen-delimited token match (e.g. "gx10" -> "gx10-36bb", "rtx" -> "rtx-ali-desktop", "spark" -> "spark-1fd6.local")
+        for token in searchTokens where token.count >= 3 {
+            if let prefixed = peers.first(where: {
+                let h = $0.hostName.lowercased()
+                let d = $0.dnsShortName?.lowercased() ?? ""
+                return h.hasPrefix(token + "-") || h.hasPrefix(token + ".") || d.hasPrefix(token + "-") || h.hasPrefix(token + ".") || d.contains("-" + token) || h.contains("-" + token)
+            }) {
+                return prefixed
+            }
+        }
+        // 3. Single-transposition / small edit-distance match on primary names (e.g. "jetson" <-> "jeston")
+        for token in searchTokens where token.count >= 5 {
+            if let fuzzy = peers.first(where: {
+                let d = $0.dnsShortName?.lowercased() ?? ""
+                let h = $0.hostName.lowercased()
+                return (!d.isEmpty && editDistance(d, token) <= 2) || editDistance(h, token) <= 2
+            }) {
+                return fuzzy
+            }
+        }
+        return nil
+    }
+
+    public static func evaluate(
+        snapshot: TailscaleStatusSnapshot,
+        config: FleetConfig,
+        trigger: String,
+        autoReconnectAttempted: Bool = false,
+        now: Date = Date()
+    ) -> TailscaleWakeAuthSnapshot {
+        var records: [TailscaleDeviceAuthRecord] = []
+        var unauthenticated: [String] = []
+        var expiringSoon: [String] = []
+
+        for host in config.hosts where host.reliesOnTailscaleForExecution {
+            let matched = matchPeer(
+                peers: snapshot.peers,
+                tailscaleIP: host.tailscaleIP,
+                tailscaleName: host.tailscaleName,
+                allNames: host.allNames,
+                isLocal: host.isLocal
+            )
+            let authState: TailscaleDeviceAuthState
+            var advice: String?
+
+            if snapshot.backendState == .needsLogin || snapshot.backendState == .needsMachineAuth || !snapshot.haveNodeKey {
+                authState = .localDaemonUnauthenticated(authURL: snapshot.authURL)
+                advice = snapshot.authURL.map { "Authenticate local Tailscale node at \($0)" } ?? "Run `tailscale up` to authenticate this Mac with Tailscale."
+            } else if snapshot.backendState == .stopped || snapshot.backendState == .noState {
+                authState = .localDaemonStopped
+                advice = "Start Tailscale (`tailscale up`) on this Mac."
+            } else if let peer = matched {
+                if !peer.isAuthenticated(at: now) {
+                    authState = .expiredKey(expiredAt: peer.keyExpiry)
+                    advice = "Node key expired for \(peer.hostName); re-authenticate via `tailscale up` on \(host.name) or disable key expiry in Tailscale admin."
+                } else if peer.isKeyExpiringSoon(withinDays: 7, at: now), let days = peer.daysUntilKeyExpiry(from: now) {
+                    authState = .keyExpiringSoon(daysRemaining: days)
+                    advice = "Tailscale key for \(peer.hostName) expires in \(days) day(s)."
+                } else {
+                    authState = .authenticated
+                }
+            } else {
+                authState = .unmatchedInTailnet
+                advice = "No matching Tailscale peer found in tailnet; verify \(host.name) is signed into Tailscale."
+            }
+
+            let isAuth = authState.isAuthenticatedForExecution
+            if !isAuth { unauthenticated.append(host.id) }
+            if case .keyExpiringSoon = authState { expiringSoon.append(host.id) }
+
+            records.append(TailscaleDeviceAuthRecord(
+                hostID: host.id,
+                hostName: host.name,
+                reliesOnTailscale: true,
+                isTailscaleExclusive: host.isTailscaleExclusive,
+                matchedPeer: matched,
+                resolvedTailscaleIP: matched?.ipv4Address ?? host.tailscaleIP,
+                authState: authState,
+                isAuthenticatedForExecution: isAuth,
+                remediationAdvice: advice
+            ))
+        }
+
+        let authCount = records.filter(\.isAuthenticatedForExecution).count
+        let summary: String
+        if unauthenticated.isEmpty {
+            summary = "Tailscale (\(trigger)): \(authCount)/\(records.count) execution device(s) authenticated"
+        } else {
+            summary = "Tailscale (\(trigger)): \(unauthenticated.count) device(s) require authentication (\(unauthenticated.joined(separator: ", ")))"
+        }
+
+        return TailscaleWakeAuthSnapshot(
+            trigger: trigger,
+            verifiedAt: now,
+            backendState: snapshot.backendState,
+            tailnetName: snapshot.tailnetName,
+            localNodeAuthenticated: snapshot.isLocalNodeAuthenticated,
+            authURL: snapshot.authURL,
+            autoReconnectAttempted: autoReconnectAttempted,
+            deviceRecords: records,
+            allExecutionDevicesAuthenticated: unauthenticated.isEmpty && snapshot.isLocalNodeAuthenticated,
+            unauthenticatedHostIDs: unauthenticated,
+            expiringSoonHostIDs: expiringSoon,
+            summary: summary
+        )
+    }
+
+    public static func verifyAndEnsureAuthenticatedOnWake(
+        config: FleetConfig,
+        trigger: String = "wake",
+        attemptAutoReconnect: Bool = true,
+        timeout: TimeInterval = 5
+    ) async -> (snapshot: TailscaleWakeAuthSnapshot, peers: [TailscalePeer], error: FleetError?) {
+        var autoAttempted = false
+        do throws(FleetError) {
+            var status = try await TailscaleStatus.fetchSnapshot(timeout: timeout)
+            if attemptAutoReconnect && (status.backendState == .stopped || status.backendState == .noState) {
+                autoAttempted = true
+                _ = await TailscaleStatus.bringUp(timeout: 6)
+                if let refreshed = try? await TailscaleStatus.fetchSnapshot(timeout: timeout) {
+                    status = refreshed
+                }
+            }
+            let wakeSnap = evaluate(snapshot: status, config: config, trigger: trigger, autoReconnectAttempted: autoAttempted)
+            return (wakeSnap, status.peers, nil)
+        } catch {
+            let now = Date()
+            let records = config.hosts.filter(\.reliesOnTailscaleForExecution).map { host in
+                TailscaleDeviceAuthRecord(
+                    hostID: host.id,
+                    hostName: host.name,
+                    reliesOnTailscale: true,
+                    isTailscaleExclusive: host.isTailscaleExclusive,
+                    matchedPeer: nil,
+                    resolvedTailscaleIP: host.tailscaleIP,
+                    authState: .cliUnavailable(reason: error.message),
+                    isAuthenticatedForExecution: false,
+                    remediationAdvice: "Open Tailscale.app and sign in (`\(error.message)`)."
+                )
+            }
+            let wakeSnap = TailscaleWakeAuthSnapshot(
+                trigger: trigger,
+                verifiedAt: now,
+                backendState: .unknown,
+                tailnetName: nil,
+                localNodeAuthenticated: false,
+                authURL: nil,
+                autoReconnectAttempted: autoAttempted,
+                deviceRecords: records,
+                allExecutionDevicesAuthenticated: false,
+                unauthenticatedHostIDs: records.map(\.hostID),
+                expiringSoonHostIDs: [],
+                summary: "Tailscale (\(trigger)) unavailable: \(error.message)"
+            )
+            return (wakeSnap, [], error)
+        }
+    }
+
+    private static func editDistance(_ a: String, _ b: String) -> Int {
+        let s = Array(a), t = Array(b)
+        if s.isEmpty { return t.count }
+        if t.isEmpty { return s.count }
+        var dp = Array(0...t.count)
+        for i in 1...s.count {
+            var prev = dp[0]
+            dp[0] = i
+            for j in 1...t.count {
+                let cur = dp[j]
+                if s[i - 1] == t[j - 1] {
+                    dp[j] = prev
+                } else {
+                    dp[j] = min(prev, dp[j], dp[j - 1]) + 1
+                }
+                prev = cur
+            }
+        }
+        return dp[t.count]
     }
 }
 

@@ -14,6 +14,10 @@ struct SettingsView: View {
                 .tabItem { Label("General", systemImage: "gearshape") }
             HostsEditor(draft: $draft)
                 .tabItem { Label("Hosts", systemImage: "server.rack") }
+            LearningAndPrivacySettingsView()
+                .tabItem { Label("Learning & Privacy", systemImage: "brain.head.profile") }
+            InterfaceSettingsView()
+                .tabItem { Label("Interface", systemImage: "rectangle.on.rectangle") }
         }
         .safeAreaInset(edge: .bottom) { footer }
         .frame(width: 820, height: 600)
@@ -66,6 +70,7 @@ struct GeneralSettings: View {
     var body: some View {
         Form {
             Section("Execution") {
+                Toggle("Auto-run plans and Flow workflows by default", isOn: $draft.autoRunByDefault)
                 Toggle("Default new plans to dry-run", isOn: $draft.dryRunByDefault)
                 Text("Every mutation is previewed and confirmed. In dry-run nothing is sent to hosts; pick Live in the plan sheet or add `--live` to a command.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -218,4 +223,96 @@ struct RuntimeForm: View {
 /// Binds an optional String to a TextField, mapping "" ↔ nil.
 func optional(_ b: Binding<String?>) -> Binding<String> {
     Binding(get: { b.wrappedValue ?? "" }, set: { b.wrappedValue = $0.isEmpty ? nil : $0 })
+}
+
+struct LearningAndPrivacySettingsView: View {
+    @Environment(FleetStore.self) private var store
+    @State private var snap: UnifiedLearningDashboardSnapshot?
+    @State private var exportPreview: String?
+    @State private var statusMessage: String?
+
+    var body: some View {
+        Form {
+            if let snap {
+                Section("Learning Scopes & Governance") {
+                    Toggle("Enable local personal behavioral learning", isOn: Binding(
+                        get: { snap.settings.localBehavioralLearningEnabled },
+                        set: { v in Task { await store.controlPlane.persistentLearningEngine.setLocalBehavioralLearningEnabled(v); await reload() } }
+                    ))
+                    Toggle("Enable project-specific learning", isOn: Binding(
+                        get: { snap.settings.projectLearningEnabled },
+                        set: { v in Task { await store.controlPlane.persistentLearningEngine.setProjectLearningEnabled(v); await reload() } }
+                    ))
+                    Picker("Learning Governance Mode", selection: Binding(
+                        get: { snap.settings.governanceMode },
+                        set: { v in Task { await store.controlPlane.persistentLearningEngine.updateGovernanceMode(v); await reload() } }
+                    )) {
+                        ForEach(BehavioralGovernanceMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    Stepper("Local retention: \(snap.settings.localRetentionDays) days", value: Binding(
+                        get: { snap.settings.localRetentionDays },
+                        set: { v in Task { await store.controlPlane.persistentLearningEngine.setLocalRetentionDays(v); await reload() } }
+                    ), in: 7...365)
+                }
+
+                Section("Global Product Intelligence (Opt-In Only)") {
+                    Toggle("Enable global product telemetry (disabled by default)", isOn: Binding(
+                        get: { snap.settings.globalTelemetryOptIn },
+                        set: { v in Task { await store.controlPlane.persistentLearningEngine.setGlobalTelemetryOptIn(v); await reload() } }
+                    ))
+                    Toggle("Download validated global intelligence", isOn: Binding(
+                        get: { snap.settings.downloadValidatedGlobalIntelligence },
+                        set: { v in Task { await store.controlPlane.persistentLearningEngine.setDownloadGlobalIntelligence(v); await reload() } }
+                    ))
+                    Text("Pending cloud uploads: \(snap.pendingUploadCount) · Never uploads source code, prompts, paths, emails, IPs, hostnames, or secrets.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section("Export, Review & Scoped Deletion") {
+                    HStack {
+                        Button("Export Personal Memory") {
+                            Task { exportPreview = await store.controlPlane.persistentLearningEngine.exportPersonalMemoryJSON() }
+                        }
+                        Button("Export Project Memory") {
+                            Task { exportPreview = await store.controlPlane.persistentLearningEngine.exportProjectMemoryJSON(projectPathOrID: store.projectFolderPath) }
+                        }
+                        Button("Preview Cloud Uploads") {
+                            let enc = JSONEncoder()
+                            enc.outputFormatting = [.prettyPrinted]
+                            exportPreview = (try? String(data: enc.encode(snap.pendingCloudPreview), encoding: .utf8)) ?? "[]"
+                        }
+                    }
+                    HStack {
+                        Button("Reset Personal Learning", role: .destructive) {
+                            Task { await store.controlPlane.persistentLearningEngine.resetPersonalLearning(); statusMessage = "Personal learning reset."; await reload() }
+                        }
+                        Button("Reset Current Project Learning", role: .destructive) {
+                            Task { await store.controlPlane.persistentLearningEngine.resetProjectLearning(projectPathOrID: store.projectFolderPath); statusMessage = "Project learning reset."; await reload() }
+                        }
+                        Button("Reset All Local Learning", role: .destructive) {
+                            Task { await store.controlPlane.persistentLearningEngine.resetAllLocalLearning(); statusMessage = "All local learning deleted."; await reload() }
+                        }
+                        Button("Delete Cloud Telemetry", role: .destructive) {
+                            Task { let n = await store.controlPlane.persistentLearningEngine.deleteAttributableCloudTelemetry(); statusMessage = "Deleted \(n) cloud telemetry event(s)."; await reload() }
+                        }
+                    }
+                    if let statusMessage { Text(statusMessage).font(.caption).foregroundStyle(.blue) }
+                    if let exportPreview {
+                        ScrollView {
+                            Text(exportPreview).font(.caption2.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 140)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .task { await reload() }
+    }
+
+    private func reload() async {
+        snap = await store.controlPlane.persistentLearningEngine.dashboardSnapshot(forProjectPath: store.projectFolderPath)
+    }
 }

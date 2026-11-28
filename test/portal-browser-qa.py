@@ -30,11 +30,11 @@ with sync_playwright() as p:
                 assert "Model Router" in page.locator("#comp-detail").inner_text()
                 assert page.locator("#topo-svg").is_visible(), "Fleet topology SVG must be visible"
                 page.fill("#demo-search", "linux")
-                assert "Linux" in (page.locator("#topo-svg").text_content() or "")
+                assert "DGX Spark" in (page.locator("#topo-svg").text_content() or "")
                 page.fill("#demo-search", "")
                 assert page.locator("#onboarding-steps .comp-btn").count() == 8, "Expected 8 onboarding steps"
                 page.click("#onboarding-steps .comp-btn:nth-child(6)")
-                assert "Natural-Language Task" in page.locator("#onboarding-detail").inner_text()
+                assert "Learned Routing" in page.locator("#onboarding-detail").inner_text()
                 assert page.locator("#credits-notices").is_visible(), "Credits & notices must be visible"
 
             if name == "download" and label == "desktop":
@@ -42,7 +42,7 @@ with sync_playwright() as p:
                 page.select_option("#hero-os-select", "linux-deb")
                 assert "wazir_0.4.1_all.deb" in (page.locator("#hero-primary-btn").get_attribute("href") or "")
                 page.select_option("#hero-os-select", "macos")
-                assert "Wazir-Shell-0.4.1-macos-arm64.tar.gz" in (page.locator("#hero-primary-btn").get_attribute("href") or "")
+                assert "0.5.0-macos-arm64.tar.gz" in (page.locator("#hero-primary-btn").get_attribute("href") or "")
 
                 # Test arch selector
                 page.select_option("#desktop-arch", "x64")

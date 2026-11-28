@@ -129,9 +129,9 @@ struct FleetCoreV2IntegrationTests {
             try await resilience.authorizeMigration(toIsCloud: true, profile: .localExecutionOnly)
         }
 
-        // 22: All 25 CLI slash commands share ControlPlaneRuntime
+        // 22: All CLI slash commands share ControlPlaneRuntime
         let runtime = ControlPlaneRuntime()
-        #expect(FleetSlashCommand.allCases.count == 25)
+        #expect(FleetSlashCommand.allCases.count == 28)
         for cmd in FleetSlashCommand.allCases {
             let res = await runtime.handleSlashCommand("/\(cmd.rawValue)")
             #expect(res.status == "ok")

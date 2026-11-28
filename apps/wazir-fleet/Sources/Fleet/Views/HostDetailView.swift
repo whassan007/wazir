@@ -56,7 +56,18 @@ struct HostDetailView: View {
             row("Last seen") { RelativeTime(date: state.lastSeen) }
             row("Aliases") { Text(([host.id] + host.aliases).joined(separator: ", ")).textSelection(.enabled) }
             row("OS") { Label(host.os.displayName, systemImage: host.os.symbol) }
-            if let ip = host.tailscaleIP { row("Tailscale") { HStack { CopyableText(text: ip); tailscaleBadge } } }
+            if let ip = state.tailscale?.ipv4Address ?? host.tailscaleIP {
+                row("Tailscale") {
+                    HStack(spacing: 8) {
+                        CopyableText(text: ip)
+                        if let dns = state.tailscale?.dnsName {
+                            Text(dns.trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        tailscaleBadge
+                    }
+                }
+            }
             if let ip = host.lanIP { row("LAN") { CopyableText(text: ip) } }
             row("SSH") { host.sshTarget.map { AnyView(CopyableText(text: "ssh \($0)")) } ?? AnyView(Text("not configured").foregroundStyle(.secondary)) }
             if let gb = host.memoryGB { row("Memory") { Text("\(gb) GB") } }
@@ -67,9 +78,14 @@ struct HostDetailView: View {
     }
 
     @ViewBuilder private var tailscaleBadge: some View {
-        if let ts = state.tailscale {
-            Chip(text: ts.online ? "tailnet online" : "tailnet offline", color: ts.online ? .green : .orange)
-                .help("Tailscale name: \(ts.hostName)")
+        HStack(spacing: 6) {
+            if let ts = state.tailscale {
+                Chip(text: ts.online ? "tailnet online" : "tailnet offline", color: ts.online ? .green : .orange)
+                    .help("Tailscale name: \(ts.hostName)")
+            }
+            if let auth = state.tailscaleAuthState {
+                Chip(text: auth.shortLabel, color: auth.isAuthenticatedForExecution ? .green : .red)
+            }
         }
     }
 

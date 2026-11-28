@@ -104,7 +104,7 @@ public struct HostMetrics: Equatable, Sendable {
     }
 }
 
-public struct TailscalePeer: Equatable, Sendable {
+public struct TailscalePeer: Codable, Equatable, Sendable {
     public var hostName: String
     public var dnsName: String?
     public var ips: [String]
@@ -112,8 +112,30 @@ public struct TailscalePeer: Equatable, Sendable {
     public var lastSeen: Date?
     public var os: String?
     public var isSelf: Bool
-    public init(hostName: String, dnsName: String? = nil, ips: [String], online: Bool, lastSeen: Date? = nil,
-                os: String? = nil, isSelf: Bool = false) {
+    public var nodeID: String?
+    public var expired: Bool
+    public var keyExpiry: Date?
+    public var inNetworkMap: Bool
+    public var active: Bool
+    public var relay: String?
+    public var lastHandshake: Date?
+
+    public init(
+        hostName: String,
+        dnsName: String? = nil,
+        ips: [String],
+        online: Bool,
+        lastSeen: Date? = nil,
+        os: String? = nil,
+        isSelf: Bool = false,
+        nodeID: String? = nil,
+        expired: Bool = false,
+        keyExpiry: Date? = nil,
+        inNetworkMap: Bool = true,
+        active: Bool = false,
+        relay: String? = nil,
+        lastHandshake: Date? = nil
+    ) {
         self.hostName = hostName
         self.dnsName = dnsName
         self.ips = ips
@@ -121,7 +143,113 @@ public struct TailscalePeer: Equatable, Sendable {
         self.lastSeen = lastSeen
         self.os = os
         self.isSelf = isSelf
+        self.nodeID = nodeID
+        self.expired = expired
+        self.keyExpiry = keyExpiry
+        self.inNetworkMap = inNetworkMap
+        self.active = active
+        self.relay = relay
+        self.lastHandshake = lastHandshake
     }
+
+    public var ipv4Address: String? {
+        ips.first { $0.contains(".") && !$0.contains(":") }
+    }
+
+    public var dnsShortName: String? {
+        guard let dnsName, !dnsName.isEmpty else { return nil }
+        return dnsName.split(separator: ".").first.map(String.init)
+    }
+
+    public func isAuthenticated(at now: Date = Date()) -> Bool {
+        if expired { return false }
+        if let keyExpiry, keyExpiry <= now { return false }
+        return true
+    }
+
+    public func daysUntilKeyExpiry(from now: Date = Date()) -> Int? {
+        guard let keyExpiry else { return nil }
+        return Int(floor(keyExpiry.timeIntervalSince(now) / 86400.0))
+    }
+
+    public func isKeyExpiringSoon(withinDays: Int = 7, at now: Date = Date()) -> Bool {
+        guard let days = daysUntilKeyExpiry(from: now) else { return false }
+        return days >= 0 && days <= withinDays
+    }
+}
+
+public enum TailscaleDaemonBackendState: String, Codable, Sendable, Equatable {
+    case running = "Running"
+    case needsLogin = "NeedsLogin"
+    case needsMachineAuth = "NeedsMachineAuth"
+    case stopped = "Stopped"
+    case starting = "Starting"
+    case noState = "NoState"
+    case unknown = "Unknown"
+
+    public init(rawBackendString: String?) {
+        guard let raw = rawBackendString else { self = .unknown; return }
+        self = TailscaleDaemonBackendState(rawValue: raw) ?? .unknown
+    }
+}
+
+public enum TailscaleDeviceAuthState: Codable, Sendable, Equatable {
+    case authenticated
+    case keyExpiringSoon(daysRemaining: Int)
+    case expiredKey(expiredAt: Date?)
+    case localDaemonUnauthenticated(authURL: String?)
+    case localDaemonStopped
+    case unmatchedInTailnet
+    case cliUnavailable(reason: String)
+
+    public var isAuthenticatedForExecution: Bool {
+        switch self {
+        case .authenticated, .keyExpiringSoon:
+            return true
+        case .expiredKey, .localDaemonUnauthenticated, .localDaemonStopped, .unmatchedInTailnet, .cliUnavailable:
+            return false
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .authenticated: return "Authenticated"
+        case .keyExpiringSoon(let days): return "Key expires in \(days)d"
+        case .expiredKey: return "Key expired"
+        case .localDaemonUnauthenticated: return "Needs login"
+        case .localDaemonStopped: return "Tailscale stopped"
+        case .unmatchedInTailnet: return "Not in tailnet"
+        case .cliUnavailable: return "CLI unavailable"
+        }
+    }
+}
+
+public struct TailscaleDeviceAuthRecord: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { hostID }
+    public var hostID: String
+    public var hostName: String
+    public var reliesOnTailscale: Bool
+    public var isTailscaleExclusive: Bool
+    public var matchedPeer: TailscalePeer?
+    public var resolvedTailscaleIP: String?
+    public var authState: TailscaleDeviceAuthState
+    public var isAuthenticatedForExecution: Bool
+    public var remediationAdvice: String?
+}
+
+public struct TailscaleWakeAuthSnapshot: Codable, Sendable, Equatable {
+    public var trigger: String
+    public var verifiedAt: Date
+    public var backendState: TailscaleDaemonBackendState
+    public var tailnetName: String?
+    public var localNodeAuthenticated: Bool
+    public var authURL: String?
+    public var autoReconnectAttempted: Bool
+    public var deviceRecords: [TailscaleDeviceAuthRecord]
+    public var allExecutionDevicesAuthenticated: Bool
+    public var unauthenticatedHostIDs: [String]
+    public var expiringSoonHostIDs: [String]
+    public var summary: String
 }
 
 // MARK: - Host state
@@ -162,6 +290,7 @@ public struct HostState: Equatable, Sendable, Identifiable {
     /// Last time the host answered us directly (or Tailscale saw it, whichever is newer).
     public var lastSeen: Date?
     public var tailscale: TailscalePeer?
+    public var tailscaleAuthState: TailscaleDeviceAuthState? = nil
     public var runtimes: [RuntimeKind: RuntimeState] = [:]
     public var metrics: HostMetrics?
     public var metricsError: String?
@@ -286,6 +415,7 @@ public struct FleetState: Equatable, Sendable {
     public var operations: [OperationRecord] = []
     public var tailscaleError: String?
     public var tailscaleUpdated: Date?
+    public var tailscaleWakeAuth: TailscaleWakeAuthSnapshot? = nil
     /// Rejected transitions and other internal anomalies, kept for explicit reporting.
     public var diagnostics: [String] = [] {
         didSet { if diagnostics.count > 200 { diagnostics.removeFirst(diagnostics.count - 200) } }
@@ -307,6 +437,7 @@ public enum FleetEvent: Equatable, Sendable {
     case probeStarted(host: String)
     case reachability(host: String, Reachability, at: Date)
     case tailscale(Result<[TailscalePeer], FleetError>, at: Date)
+    case tailscaleWakeAuthCompleted(TailscaleWakeAuthSnapshot, at: Date)
     case inventory(host: String, RuntimeKind, Result<RuntimeSnapshot, FleetError>, at: Date)
     case metrics(host: String, Result<HostMetrics, FleetError>, at: Date)
     case probeFinished(host: String, at: Date)

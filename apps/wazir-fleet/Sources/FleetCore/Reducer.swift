@@ -46,6 +46,27 @@ public enum FleetReducer {
         case .tailscale(.failure(let err), _):
             state.tailscaleError = err.message
 
+        case .tailscaleWakeAuthCompleted(let snapshot, let date):
+            state.tailscaleWakeAuth = snapshot
+            state.tailscaleUpdated = date
+            if snapshot.localNodeAuthenticated {
+                state.tailscaleError = nil
+            }
+            for rec in snapshot.deviceRecords {
+                mutateHost(&state, rec.hostID) { h in
+                    h.tailscaleAuthState = rec.authState
+                    if let peer = rec.matchedPeer {
+                        h.tailscale = peer
+                        if !peer.online, let seen = peer.lastSeen {
+                            h.lastSeen = max(h.lastSeen ?? seen, seen)
+                        }
+                    }
+                }
+            }
+            if !snapshot.unauthenticatedHostIDs.isEmpty {
+                state.diagnostics.append(snapshot.summary)
+            }
+
         case .inventory(let id, let kind, let result, let date):
             mutateHost(&state, id) { h in
                 var rt = h.runtimes[kind] ?? RuntimeState(kind: kind)
@@ -188,20 +209,22 @@ public enum FleetReducer {
             next[h.id] = hs
         }
         state.hosts = next
-        state.hostOrder = config.hosts.map(\.id)
-        state.tailscaleConfig = Dictionary(uniqueKeysWithValues: config.hosts.map {
-            ($0.id, TailscaleMatchKey(ip: $0.tailscaleIP, name: $0.tailscaleName))
-        })
+        var seenHostIDs: Set<String> = []
+        state.hostOrder = config.hosts.map(\.id).filter { seenHostIDs.insert($0).inserted }
+        state.tailscaleConfig = Dictionary(config.hosts.map {
+            ($0.id, TailscaleMatchKey(ip: $0.tailscaleIP, name: $0.tailscaleName, allNames: $0.allNames, isLocal: $0.isLocal))
+        }, uniquingKeysWith: { _, latest in latest })
     }
 
     static func matchPeer(_ peers: [TailscalePeer], id: String, state: FleetState) -> TailscalePeer? {
         guard let key = state.tailscaleConfig[id] else { return nil }
-        if let ip = key.ip, let p = peers.first(where: { $0.ips.contains(ip) }) { return p }
-        if let name = key.name?.lowercased(),
-           let p = peers.first(where: { $0.hostName.lowercased() == name || ($0.dnsName?.lowercased().hasPrefix(name + ".") ?? false) }) {
-            return p
-        }
-        return nil
+        return TailscaleWakeAuthenticationEngine.matchPeer(
+            peers: peers,
+            tailscaleIP: key.ip,
+            tailscaleName: key.name,
+            allNames: key.allNames,
+            isLocal: key.isLocal
+        )
     }
 
     static func mutateHost(_ state: inout FleetState, _ id: String, _ body: (inout HostState) -> Void) {
@@ -216,4 +239,6 @@ public enum FleetReducer {
 public struct TailscaleMatchKey: Equatable, Sendable {
     public var ip: String?
     public var name: String?
+    public var allNames: [String] = []
+    public var isLocal: Bool = false
 }

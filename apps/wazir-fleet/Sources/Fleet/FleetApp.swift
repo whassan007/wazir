@@ -20,16 +20,23 @@ struct FleetApp: App {
     var body: some Scene {
         Window("Wazir Fleet", id: "main") {
             ContentView()
+                .missionRunObserver()
                 .environment(store)
                 .frame(minWidth: 960, minHeight: 600)
         }
         .defaultSize(width: 1240, height: 800)
         .commands {
+            InterfaceCommands(store: store)
             CommandGroup(after: .newItem) {
                 Button("New Fleet Instance for Another Project…") {
                     store.promptAndLaunchNewInstance()
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
+            CommandGroup(after: .help) {
+                Button("What's New & Release Notes…") {
+                    store.showReleaseNotesSheet = true
+                }
             }
             CommandGroup(after: .toolbar) {
                 Button("Refresh All") { Task { await store.refreshAll() } }
@@ -47,11 +54,11 @@ struct FleetApp: App {
         }
 
         Window("Prompt Studio", id: "prompt-studio") {
-            PromptComposerView().environment(store).frame(minWidth: 740, minHeight: 560)
+            PromptComposerView().environment(store).frame(minWidth: 880, minHeight: 660)
         }
 
         MenuBarExtra {
-            MenuBarView().environment(store)
+            MenuBarRootView().environment(store)
         } label: {
             Image(systemName: store.menuBarSymbol)
         }

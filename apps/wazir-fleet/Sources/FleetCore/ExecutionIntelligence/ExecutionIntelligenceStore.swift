@@ -28,12 +28,20 @@ public struct ExecutionHistoryRecord: Codable, Sendable, Equatable, Identifiable
 /// Persistent execution intelligence store.
 /// Uses historical evidence to recommend empirical model routing (never confused with model training).
 public actor ExecutionIntelligenceStore {
+    private let storage: FleetStorage?
     private var records: [ExecutionHistoryRecord] = []
 
-    public init() {}
+    public init(storage: FleetStorage? = nil) {
+        self.storage = storage
+        if let storage {
+            self.records = ((try? storage.loadAll(ExecutionHistoryRecord.self, namespace: "execution_intelligence_records")) ?? [])
+                .sorted { $0.timestamp < $1.timestamp }
+        }
+    }
 
     public func record(_ entry: ExecutionHistoryRecord) {
         records.append(entry)
+        try? storage?.save(entry, namespace: "execution_intelligence_records", id: entry.id.uuidString)
     }
 
     public func recommend(for taskClass: String) -> (hostID: String, model: String, avgScore: Double)? {

@@ -97,13 +97,13 @@ public struct WorkloadFallbackChain: Codable, Sendable, Equatable, Identifiable 
             FallbackCandidateSlot(rank: 4, hostOrProviderID: "claude", modelPattern: "claude-sonnet-5-5-high", displayName: "claude-sonnet-5-5-high (non-private only)", isNonPrivateCloudOnly: true),
         ]),
         WorkloadFallbackChain(activity: .qaAndCodeReview, preferZeroCostLocal: true, slots: [
-            FallbackCandidateSlot(rank: 1, hostOrProviderID: "jetson", modelPattern: "gpt-oss-120b", displayName: "jetson gpt-oss-120b", isLocalZeroCost: true),
-            FallbackCandidateSlot(rank: 2, hostOrProviderID: "dgx", modelPattern: "gpt-oss-120b", displayName: "dgx gpt-oss-120b (standby)", isLocalZeroCost: true, isStandby: true),
-            FallbackCandidateSlot(rank: 3, hostOrProviderID: "studio", modelPattern: "gpt-oss-120b", displayName: "studio gpt-oss-120b (MLX, standby)", isLocalZeroCost: true, isStandby: true),
+            FallbackCandidateSlot(rank: 1, hostOrProviderID: "jetson", modelPattern: "nemotron", displayName: "jetson nemotron-3.5-lightning / nano", isLocalZeroCost: true),
+            FallbackCandidateSlot(rank: 2, hostOrProviderID: "studio", modelPattern: "qwen3-30b-a3b", displayName: "studio qwen3-30b-a3b (MLX, independent)", isLocalZeroCost: true, isStandby: true),
+            FallbackCandidateSlot(rank: 3, hostOrProviderID: "dgx", modelPattern: "qwen3-30b-a3b", displayName: "dgx qwen3-30b-a3b / gpt-oss-20b (standby)", isLocalZeroCost: true, isStandby: true),
             FallbackCandidateSlot(rank: 4, hostOrProviderID: "claude", modelPattern: "claude-sonnet-5-5-high", displayName: "claude-sonnet-5-5-high (non-private only)", isNonPrivateCloudOnly: true),
         ]),
         WorkloadFallbackChain(activity: .releaseAndSecurityAcceptance, slots: [
-            FallbackCandidateSlot(rank: 1, hostOrProviderID: "jetson", modelPattern: "gpt-oss-120b", displayName: "gate: tests + jetson gpt-oss-120b pre-pass", isLocalZeroCost: true, isPrivacyLockedLocal: true),
+            FallbackCandidateSlot(rank: 1, hostOrProviderID: "jetson", modelPattern: "nemotron", displayName: "gate: L0 tests + jetson nemotron / qwen3-30b-a3b pre-pass", isLocalZeroCost: true, isPrivacyLockedLocal: true),
             FallbackCandidateSlot(rank: 2, hostOrProviderID: "claude", modelPattern: "claude-opus-5-5-high", displayName: "claude-opus-5-5-high"),
             FallbackCandidateSlot(rank: 3, hostOrProviderID: "agy", modelPattern: "gemini-4-neon-high", displayName: "agy gemini-4-neon-high"),
             FallbackCandidateSlot(rank: 4, hostOrProviderID: "codex", modelPattern: "gpt-6-astra", displayName: "codex gpt-6-astra"),

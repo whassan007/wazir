@@ -59,6 +59,12 @@ public enum FailureCode: String, Codable, Sendable, CaseIterable, Hashable {
     case invalidRubric
     case missingVerificationEvidence
     case deterministicValidatorFailure
+    case acceptanceGateConflict
+    // Application / Runtime Resilience
+    case duplicateModelResponse
+    case applicationStateInvariantFailure
+    case internalSoftwareDefect
+    case invalidModelConfiguration
 }
 
 // MARK: - Section 7: Intelligent Retry Interventions
@@ -78,6 +84,7 @@ public enum RecoveryIntervention: String, Codable, Sendable, CaseIterable, Hasha
     case deterministicToolFallback
     case reassignHealthierMachine
     case requestHumanIntervention
+    case correctModelConfigurationAndRetrySameProvider
 }
 
 public struct FailureDiagnosis: Codable, Sendable, Equatable, Identifiable {
@@ -131,6 +138,30 @@ public enum FailureClassifier {
                 observedEvidence: errorMessage,
                 suspectedRootCause: "Repeated equivalent failures (\(repeatedEquivalentFailures)) indicate task complexity or prompt structure defect.",
                 confidence: 0.9, penalizeIntrinsicModelQuality: false, recommendedIntervention: .replanAndDecompose
+            )
+        }
+        if lower.contains("acceptance_gate_conflict") || lower.contains("conflicting acceptance") {
+            return FailureDiagnosis(
+                taskID: taskID, domain: .evaluation, code: .acceptanceGateConflict,
+                observedEvidence: errorMessage,
+                suspectedRootCause: "Conflicting acceptance gate definitions require operator review; not a model quality failure.",
+                confidence: 0.95, penalizeIntrinsicModelQuality: false, recommendedIntervention: .requestHumanIntervention
+            )
+        }
+        if lower.contains("acceptance_gate_duplicate") || lower.contains("duplicate response") || lower.contains("stale_generation_response") {
+            return FailureDiagnosis(
+                taskID: taskID, domain: .orchestration, code: .duplicateModelResponse,
+                observedEvidence: errorMessage,
+                suspectedRootCause: "Duplicate or stale generation callback intercepted by orchestration guard.",
+                confidence: 0.95, penalizeIntrinsicModelQuality: false, recommendedIntervention: .deterministicToolFallback
+            )
+        }
+        if lower.contains("duplicate key") || lower.contains("invariant") || lower.contains("invalid_workflow_state") || lower.contains("internal defect") {
+            return FailureDiagnosis(
+                taskID: taskID, domain: .orchestration, code: .internalSoftwareDefect,
+                observedEvidence: errorMessage,
+                suspectedRootCause: "Internal Fleet orchestration or state invariant error; do not penalize model reliability.",
+                confidence: 0.95, penalizeIntrinsicModelQuality: false, recommendedIntervention: .deterministicToolFallback
             )
         }
         if lower.contains("unauthorized") || lower.contains("401") || lower.contains("403") || lower.contains("auth") || lower.contains("login") {
@@ -187,6 +218,38 @@ public enum FailureClassifier {
                 taskID: taskID, domain: .task, code: .compilationFailure,
                 observedEvidence: errorMessage, suspectedRootCause: "Generated code failed compilation.",
                 confidence: 0.9, penalizeIntrinsicModelQuality: true, recommendedIntervention: .dispatchCompilerRepairTask
+            )
+        }
+        if lower.contains("--effort")
+            || lower.contains("conflict")
+            || lower.contains("unknown option")
+            || lower.contains("invalid flag")
+            || lower.contains("invalid argument")
+            || lower.contains("invalid model configuration")
+            || lower.contains("invalid_configuration")
+            || lower.contains("cannot combine")
+            || lower.contains("unrecognized arguments") {
+            return FailureDiagnosis(
+                taskID: taskID,
+                domain: .orchestration,
+                code: .invalidModelConfiguration,
+                observedEvidence: errorMessage,
+                suspectedRootCause: "Conflicting or unsupported CLI model/effort invocation flags; not an empty model output or token budget issue.",
+                confidence: 0.96,
+                penalizeIntrinsicModelQuality: false,
+                recommendedIntervention: .correctModelConfigurationAndRetrySameProvider
+            )
+        }
+        if (lower.contains("exited (") && !lower.contains("exited (0)")) || lower.contains("non-zero exit") {
+            return FailureDiagnosis(
+                taskID: taskID,
+                domain: .infrastructure,
+                code: .subprocessTerminated,
+                observedEvidence: errorMessage,
+                suspectedRootCause: "CLI subprocess terminated with a non-zero exit code; inspect stderr and invocation flags rather than treating as an empty inference response.",
+                confidence: 0.90,
+                penalizeIntrinsicModelQuality: false,
+                recommendedIntervention: .correctModelConfigurationAndRetrySameProvider
             )
         }
         if lower.contains("empty") || lower.contains("no output") || lower.contains("no answer") {

@@ -8,6 +8,15 @@ public enum ExtensionPermission: String, Codable, Sendable, CaseIterable, Hashab
     case registerCommand
     case registerDashboard
     case externalDataConnector
+    case registerTaskClassifier
+    case registerModelProvider
+    case registerWorkerAdapter
+    case registerOrchestrationPattern
+    case registerImprovementStrategy
+    case registerKnowledgeProvider
+    case registerArtifactType
+    case registerEventTrigger
+    case registerReleaseGate
 }
 
 public struct FleetExtensionManifest: Codable, Sendable, Equatable, Identifiable {
@@ -32,6 +41,32 @@ public protocol FleetExtensionPlugin: Sendable {
     func registerWorkflows() -> [WorkflowSpecification]
     func registerRubrics() -> [EvaluationRubric]
     func registerCustomCommands() -> [String]
+    // Section 20 Core Extensibility Hooks (with default implementations for backward compatibility)
+    func registerTaskCategories() -> [String]
+    func registerModelProviderIDs() -> [String]
+    func registerWorkerAdapterIDs() -> [String]
+    func registerOrchestrationPatterns() -> [ComposableWorkflowGraph]
+    func registerImprovementStrategies() -> [String]
+    func registerKnowledgeSources() -> [String]
+    func registerArtifactTypes() -> [String]
+    func registerVisualizationPanels() -> [String]
+    func registerProjectPolicies() -> [PolicyRule]
+    func registerEventTriggers() -> [String]
+    func registerReleaseGates() -> [String]
+}
+
+public extension FleetExtensionPlugin {
+    func registerTaskCategories() -> [String] { [] }
+    func registerModelProviderIDs() -> [String] { [] }
+    func registerWorkerAdapterIDs() -> [String] { [] }
+    func registerOrchestrationPatterns() -> [ComposableWorkflowGraph] { [] }
+    func registerImprovementStrategies() -> [String] { [] }
+    func registerKnowledgeSources() -> [String] { [] }
+    func registerArtifactTypes() -> [String] { [] }
+    func registerVisualizationPanels() -> [String] { [] }
+    func registerProjectPolicies() -> [PolicyRule] { [] }
+    func registerEventTriggers() -> [String] { [] }
+    func registerReleaseGates() -> [String] { [] }
 }
 
 public final class ExtensionManager: @unchecked Sendable {

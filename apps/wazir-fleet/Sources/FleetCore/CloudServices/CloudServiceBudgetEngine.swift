@@ -435,12 +435,13 @@ public struct CloudServiceBudgetEngine: Sendable {
            let agents = obj["codingAgents"] as? [String: Any],
            let agy = agents["antigravity"] as? [String: Any],
            let avail = agy["availableModels"] as? [String] {
-            modelIDs = avail
+            // Keep only genuine Antigravity/Gemini models under the `agy` provider so Claude is never conflated with `agy`.
+            modelIDs = avail.filter { !$0.lowercased().contains("claude") }
         }
         if modelIDs.isEmpty {
             modelIDs = [
-                "gemini-4-argon-high", "gemini-4-neon-high", "gemini-4-hydrogen-low",
-                "gemini-4-hydrogen-high", "claude-opus-5-5-high", "claude-sonnet-5-5-high",
+                "gemini-4-argon-high", "gemini-4-neon-high",
+                "gemini-4-hydrogen-high", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low",
             ]
         }
 

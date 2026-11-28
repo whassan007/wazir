@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#0B1220"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="none" stroke="#1E293B" stroke-width="4"/>
+  <!-- Stylized Geometric F with Distributed Pathway Nodes -->
+  <path d="M156 384 L156 128 L356 128" fill="none" stroke="#E2E8F0" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M156 256 L312 256" fill="none" stroke="#38BDF8" stroke-width="34" stroke-linecap="round"/>
+  <line x1="312" y1="256" x2="368" y2="332" stroke="#38BDF8" stroke-width="14" stroke-linecap="round" stroke-dasharray="16 14"/>
+  <circle cx="156" cy="128" r="22" fill="#38BDF8"/>
+  <circle cx="356" cy="128" r="22" fill="#38BDF8"/>
+  <circle cx="312" cy="256" r="20" fill="#0B1220" stroke="#38BDF8" stroke-width="12"/>
+  <circle cx="368" cy="332" r="20" fill="#1E293B" stroke="#38BDF8" stroke-width="12"/>
+  <circle cx="156" cy="384" r="18" fill="#94A3B8"/>
+</svg>

@@ -8,6 +8,7 @@ struct OverviewView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                unifiedActionsAndHealthSection
                 summary
                 if !store.orderedCloudServices.isEmpty {
                     HStack {
@@ -34,7 +35,33 @@ struct OverviewView: View {
                         }
                     }
                 }
-                if let ts = store.state.tailscaleError {
+                if let tsWake = store.state.tailscaleWakeAuth {
+                    HStack(spacing: 10) {
+                        StatusDot(color: tsWake.allExecutionDevicesAuthenticated ? .green : .orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text("Tailscale Mesh")
+                                    .font(.caption.weight(.semibold))
+                                if let tailnet = tsWake.tailnetName {
+                                    Text("(\(tailnet))")
+                                        .font(.caption2).foregroundStyle(.secondary)
+                                }
+                                Chip(text: tsWake.backendState.rawValue, color: tsWake.localNodeAuthenticated ? .green : .orange)
+                            }
+                            Text(tsWake.summary)
+                                .font(.caption2).foregroundStyle(tsWake.allExecutionDevicesAuthenticated ? Color.secondary : Color.orange)
+                        }
+                        Spacer()
+                        RelativeTime(date: tsWake.verifiedAt)
+                            .font(.caption2).foregroundStyle(.secondary)
+                        Button("Verify Auth") {
+                            Task { await store.refreshTailscale(trigger: "manual") }
+                        }
+                        .controlSize(.mini)
+                    }
+                    .padding(10)
+                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+                } else if let ts = store.state.tailscaleError {
                     Label("Tailscale status unavailable: \(ts)", systemImage: "network.slash")
                         .font(.caption).foregroundStyle(.orange)
                 }
@@ -42,6 +69,30 @@ struct OverviewView: View {
                     ForEach(store.orderedHosts, id: \.0.id) { cfg, hs in
                         HostCard(host: cfg, state: hs)
                             .onTapGesture { store.selection = .host(cfg.id) }
+                            .contextMenu {
+                                let hwState: ContextObjectRuntimeState = hs.reachability.isOnline ? .online : .offline
+                                let hwCtx = ContextActionContext(
+                                    projectID: store.projectFolderPath,
+                                    repositoryID: store.projectFolderPath,
+                                    objectID: cfg.id,
+                                    objectType: .hardware,
+                                    objectState: hwState,
+                                    isRuntimeAvailable: hs.reachability.isOnline,
+                                    objectDisplayName: cfg.name
+                                )
+                                ForEach(ContextMenuProvider.menu(for: hwCtx)) { item in
+                                    Button {
+                                        if item.actionID == "hardware.reconnect" || item.actionID == "hardware.diagnose" {
+                                            Task { await store.refreshAll() }
+                                        } else {
+                                            store.selection = .host(cfg.id)
+                                        }
+                                    } label: {
+                                        Label(item.title, systemImage: item.systemImage)
+                                    }
+                                    .disabled(!item.isEnabled)
+                                }
+                            }
                     }
                 }
                 workloadRoutingSection
@@ -95,6 +146,52 @@ struct OverviewView: View {
                     }
                     .padding(.vertical, 3)
                 }
+            }
+        }
+        .padding(14)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var unifiedActionsAndHealthSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Unified Operations & Product Health").font(.headline)
+                    Text("Run, improve, audit, review, commit, merge, launch, and release from one place.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let health = store.startupHealth {
+                    Chip(text: "Startup: \(health.summaryLabel)", color: health.isDegradedMode ? .orange : .green)
+                }
+                if let maturity = store.activeProductMaturityReport {
+                    Chip(text: String(format: "Quality %.1f/100 · M4+ %.0f%%", maturity.overallProductQualityScore, maturity.m4OrHigherPercent),
+                         color: maturity.meetsTargetAcceptanceCriteria ? .green : .orange)
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Button { store.selection = .flow } label: { Label("Run", systemImage: "play.fill") }.buttonStyle(.borderedProminent)
+                    Button { store.showPromptComposer = true } label: { Label("Improve", systemImage: "sparkles") }.buttonStyle(.bordered)
+                    Button { store.runArchitectureAudit() } label: { Label("Audit", systemImage: "building.columns.fill") }.buttonStyle(.bordered)
+                    Button { store.runProductMaturityProgramme(); store.selection = .workspace(.qualityCenter) } label: { Label("Review", systemImage: "checkmark.seal.fill") }.buttonStyle(.bordered)
+                    Button { store.inspectPreCommitSafety() } label: { Label("Commit", systemImage: "checkmark.circle") }.buttonStyle(.bordered)
+                    Button { store.selection = .gitOperations } label: { Label("Merge", systemImage: "arrow.triangle.merge") }.buttonStyle(.bordered)
+                    Button { store.launchActiveProject() } label: { Label("Launch", systemImage: "rocket.fill") }.buttonStyle(.bordered)
+                    Button { store.selection = .gitOperations } label: { Label("Release", systemImage: "shippingbox.fill") }.buttonStyle(.bordered)
+                }
+            }
+
+            if let pre = store.lastPreCommitInspection {
+                Text("Pre-Commit: \(pre.summary) Suggested: `\(pre.suggestedCommitMessage)`")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(pre.safeToCommit ? Color.secondary : Color.red)
+            }
+            if let launch = store.activeLaunchStatus {
+                Text("Launch (\(launch.profile.id)): \(launch.message)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(launch.isRunning ? Color.green : Color.orange)
             }
         }
         .padding(14)

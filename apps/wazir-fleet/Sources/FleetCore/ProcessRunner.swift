@@ -10,12 +10,17 @@ public enum ProcessRunner {
     }
 
     public static func stream(_ executable: String, _ arguments: [String], timeout: TimeInterval? = nil,
-                              environment: [String: String]? = nil) -> AsyncThrowingStream<Output, Error> {
+                              environment: [String: String]? = nil,
+                              workingDirectory: URL? = nil,
+                              onProcessStarted: (@Sendable (Int32) -> Void)? = nil) -> AsyncThrowingStream<Output, Error> {
         AsyncThrowingStream { continuation in
             let box = ProcessBox()
             let process = box.process
             process.executableURL = URL(fileURLWithPath: executable)
             process.arguments = arguments
+            if let workingDirectory {
+                process.currentDirectoryURL = workingDirectory
+            }
             let standardPATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:\(NSHomeDirectory())/.local/bin"
             var mergedEnv = ProcessInfo.processInfo.environment
             if let existing = mergedEnv["PATH"], !existing.isEmpty {
@@ -60,17 +65,31 @@ public enum ProcessRunner {
             }
             do {
                 try process.run()
+                onProcessStarted?(process.processIdentifier)
             } catch {
                 continuation.finish(throwing: FleetError("Could not start \(executable): \(error.localizedDescription)"))
                 return
             }
             if let timeout {
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                    if process.isRunning { box.timedOut = true; process.terminate() }
+                    if process.isRunning {
+                        box.timedOut = true
+                        let pid = process.processIdentifier
+                        process.terminate()
+                        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+                            if process.isRunning { kill(pid, SIGKILL) }
+                        }
+                    }
                 }
             }
             continuation.onTermination = { reason in
-                if case .cancelled = reason, process.isRunning { process.terminate() }
+                if case .cancelled = reason, process.isRunning {
+                    let pid = process.processIdentifier
+                    process.terminate()
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+                        if process.isRunning { kill(pid, SIGKILL) }
+                    }
+                }
             }
         }
     }
@@ -81,23 +100,78 @@ public enum ProcessRunner {
         public var stderr: String
     }
 
-    public static func capture(_ executable: String, _ arguments: [String], timeout: TimeInterval) async throws(FleetError) -> Captured {
-        var o: [String] = [], e: [String] = [], status: Int32 = -1
-        do {
-            for try await item in stream(executable, arguments, timeout: timeout) {
-                switch item {
-                case .stdout(let l): o.append(l)
-                case .stderr(let l): e.append(l)
-                case .exit(let s): status = s
+    /// Runs a process to completion and returns all of its output. Both pipes are read to EOF
+    /// before the exit status is taken, so no output can be lost to a handler race (the streaming
+    /// API could drop lines under load, which made `git ls-files` look empty).
+    public static func capture(_ executable: String, _ arguments: [String], timeout: TimeInterval,
+                               environment: [String: String]? = nil,
+                               workingDirectory: URL? = nil) async throws(FleetError) -> Captured {
+        let result: Result<Captured, FleetError> = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: executable)
+                process.arguments = arguments
+                if let workingDirectory { process.currentDirectoryURL = workingDirectory }
+                let standardPATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:\(NSHomeDirectory())/.local/bin"
+                var env = ProcessInfo.processInfo.environment
+                env["PATH"] = (env["PATH"].map { $0.isEmpty ? standardPATH : "\(standardPATH):\($0)" }) ?? standardPATH
+                if let environment { env = env.merging(environment) { _, new in new } }
+                process.environment = env
+                process.standardInput = FileHandle.nullDevice
+                let out = Pipe(), err = Pipe()
+                process.standardOutput = out
+                process.standardError = err
+                do {
+                    try process.run()
+                } catch {
+                    continuation.resume(returning: .failure(FleetError("Could not start \(executable): \(error.localizedDescription)")))
+                    return
                 }
+                let timedOut = TimeoutFlag()
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                    if process.isRunning {
+                        timedOut.set()
+                        let pid = process.processIdentifier
+                        process.terminate()
+                        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { if process.isRunning { kill(pid, SIGKILL) } }
+                    }
+                }
+                let errData = DataBox()
+                let group = DispatchGroup()
+                group.enter()
+                DispatchQueue.global().async {
+                    errData.data = err.fileHandleForReading.readDataToEndOfFile()
+                    group.leave()
+                }
+                let outData = out.fileHandleForReading.readDataToEndOfFile()
+                group.wait()
+                process.waitUntilExit()
+                if timedOut.value {
+                    continuation.resume(returning: .failure(FleetError("Timed out after \(Int(timeout))s")))
+                    return
+                }
+                func text(_ d: Data) -> String {
+                    var t = String(decoding: d, as: UTF8.self)
+                    while t.hasSuffix("\n") || t.hasSuffix("\r") { t.removeLast() }
+                    return t
+                }
+                continuation.resume(returning: .success(Captured(status: process.terminationStatus,
+                                                                 stdout: text(outData), stderr: text(errData.data))))
             }
-        } catch let err as FleetError {
-            throw err
-        } catch {
-            throw FleetError(error.localizedDescription)
         }
-        return Captured(status: status, stdout: o.joined(separator: "\n"), stderr: e.joined(separator: "\n"))
+        return try result.get()
     }
+}
+
+private final class TimeoutFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    func set() { lock.lock(); flag = true; lock.unlock() }
+    var value: Bool { lock.lock(); defer { lock.unlock() }; return flag }
+}
+
+private final class DataBox: @unchecked Sendable {
+    var data = Data()
 }
 
 final class ProcessBox: @unchecked Sendable {
