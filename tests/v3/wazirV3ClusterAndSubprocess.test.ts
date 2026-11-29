@@ -29,25 +29,69 @@ afterEach(() => {
 });
 
 describe('Wazir V3 Daemon Cluster, Subprocess ACP, and NVIDIA Fleet Probe', () => {
-  it('starts the 3-daemon HTTP cluster, serves /health, grants/dispatches leases, and attests commits', async () => {
+  it('starts the 3-daemon HTTP cluster, rejects unauthenticated requests, rejects caller checks, and attests commits', async () => {
+    await expect(startWazirV3Cluster({ host: '0.0.0.0' })).rejects.toThrow(/non-loopback/);
+
     const cluster = await startWazirV3Cluster({ govPort: 0, orchPort: 0, verPort: 0 });
     try {
+      // Unauthenticated requests to EVERY endpoint must be refused with HTTP 401
+      for (const [method, url, body] of [
+        ['GET', `${cluster.govUrl}/health`],
+        ['POST', `${cluster.govUrl}/v3/leases/grant`, '{}'],
+        ['POST', `${cluster.govUrl}/v3/leases/consume`, '{}'],
+        ['GET', `${cluster.govUrl}/v3/rubrics/default`],
+        ['GET', `${cluster.orchUrl}/health`],
+        ['POST', `${cluster.orchUrl}/v3/dispatch`, '{}'],
+        ['GET', `${cluster.verUrl}/health`],
+        ['POST', `${cluster.verUrl}/v3/verify`, JSON.stringify({ commitSHA: cluster.defaultCommitSHA })],
+        ['GET', `${cluster.verUrl}/v3/attestations/${cluster.defaultCommitSHA}`],
+      ] as const) {
+        const unauthRes = await fetch(url, {
+          method,
+          ...(body ? { headers: { 'content-type': 'application/json' }, body } : {}),
+        });
+        expect(unauthRes.status).toBe(401);
+      }
+
+      // Authenticated /health with operator token succeeds
       for (const [url, expectedPrincipal] of [
         [cluster.govUrl, 'wazir-gov'],
         [cluster.orchUrl, 'wazir-orch'],
         [cluster.verUrl, 'wazir-ver'],
       ] as const) {
-        const res = await fetch(`${url}/health`);
+        const res = await fetch(`${url}/health`, {
+          headers: { authorization: `Bearer ${cluster.operatorToken}` },
+        });
         expect(res.status).toBe(200);
         const json = (await res.json()) as { status: string; principal: string };
         expect(json.status).toBe('ok');
         expect(json.principal).toBe(expectedPrincipal);
       }
 
+      // Caller supplying its own checks to /v3/verify must be refused (400)
+      const forgedChecksBody = JSON.stringify({
+        commitSHA: cluster.defaultCommitSHA,
+        checks: [{ name: 'bypass', command: 'true' }],
+      });
+      const forgedRes = await fetch(`${cluster.verUrl}/v3/verify`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...cluster.signRequest('wazir-orch', 'POST', '/v3/verify', forgedChecksBody),
+        },
+        body: forgedChecksBody,
+      });
+      expect(forgedRes.status).toBe(400);
+
+      // Authenticated wazir-orch request with 40-char commitSHA succeeds using kernel rubric
+      const verifyBody = JSON.stringify({ commitSHA: cluster.defaultCommitSHA, projectId: 'default' });
       const verifyRes = await fetch(`${cluster.verUrl}/v3/verify`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ commitSHA: 'deadbeef1234', rubricVersion: 'v3.0' }),
+        headers: {
+          'content-type': 'application/json',
+          ...cluster.signRequest('wazir-orch', 'POST', '/v3/verify', verifyBody),
+        },
+        body: verifyBody,
       });
       expect(verifyRes.status).toBe(200);
       const wire = (await verifyRes.json()) as {
@@ -56,12 +100,14 @@ describe('Wazir V3 Daemon Cluster, Subprocess ACP, and NVIDIA Fleet Probe', () =
         rekorProof: { logIndex: number; offlineBundleFallback: boolean } | null;
         verifierPublicKeyBase64: string;
       };
-      expect(wire.verdict.commitSHA).toBe('deadbeef1234');
+      expect(wire.verdict.commitSHA).toBe(cluster.defaultCommitSHA);
       expect(wire.verdict.deterministicVerdict).toBe('PASSED');
       expect(wire.rekorProof?.offlineBundleFallback).toBe(false);
       expect(wire.verifierPublicKeyBase64.length).toBeGreaterThan(32);
 
-      const fetchRes = await fetch(`${cluster.verUrl}/v3/attestations/deadbeef1234`);
+      const fetchRes = await fetch(`${cluster.verUrl}/v3/attestations/${cluster.defaultCommitSHA}`, {
+        headers: { authorization: `Bearer ${cluster.operatorToken}` },
+      });
       expect(fetchRes.status).toBe(200);
     } finally {
       await cluster.close();

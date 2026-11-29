@@ -6,6 +6,7 @@ import { AccountRegistry, costUsd, pricingFor } from '../resources/accounts.js';
 import { TokenBudgetManager } from '../resources/budgetManager.js';
 import type { ResourceLedger } from '../resources/ledger.js';
 import type { ResourceAdmissionRequest } from '../resources/types.js';
+import { verifyVerifierStatement, type DSSEEnvelope, type RekorLogClient, type RekorOnlineBundle } from './attestation.js';
 import { assertPrincipalSeparation, v3CanonicalJson, verifyPrincipalSignature, type PrincipalIdentity, type WazirPrincipal } from './principals.js';
 
 export type LeaseOperation = 'dispatch' | 'checkpoint';
@@ -64,6 +65,52 @@ export const DEFAULT_STAGE_POLICIES: Record<string, StagePolicySpec> = {
   checkpoint: { operations: ['checkpoint'], allowedTools: ['shell', 'git'] },
 };
 
+export interface ProjectRubricCheck {
+  name: string;
+  command: string;
+  args?: readonly string[];
+  timeoutMs?: number;
+}
+
+export interface ProjectRubricSweTestCase {
+  name: string;
+  passed?: boolean;
+  command?: string;
+  args?: readonly string[];
+  timeoutMs?: number;
+}
+
+export interface ProjectRubric {
+  projectId: string;
+  rubricVersion: string;
+  repoPath: string;
+  checks: readonly ProjectRubricCheck[];
+  swebench: {
+    FAIL_TO_PASS: readonly ProjectRubricSweTestCase[];
+    PASS_TO_PASS: readonly ProjectRubricSweTestCase[];
+  };
+  harnessSandboxed?: boolean;
+  blockingViolations?: readonly string[];
+}
+
+export interface SignedProjectRubric {
+  rubric: ProjectRubric;
+  ticketId: string;
+  governorKeyId: string;
+  signature: string;
+}
+
+export interface VerdictAttestationRecordRequest {
+  executionId: string;
+  projectId?: string;
+  commitSHA: string;
+  rubricVersion: string;
+  finalVerdict: 'failed' | 'warn' | 'passed';
+  verifierKeyId: string;
+  envelope: DSSEEnvelope;
+  rekorBundle: RekorOnlineBundle;
+}
+
 export interface GovernanceKernelOptions {
   principal: WazirPrincipal;
   principals: readonly PrincipalIdentity[];
@@ -76,12 +123,17 @@ export interface GovernanceKernelOptions {
   stagePolicies?: Record<string, StagePolicySpec>;
   /** When true, consumeLease requires a valid wazir-orch caller signature. */
   requireCallerProof?: boolean;
+  /** Optional Rekor client used to verify inclusion proofs in recordVerdictAttestation. */
+  rekorClient?: Pick<RekorLogClient, 'verifyInclusion'>;
+  /** Initial kernel-owned versioned rubrics seeded per projectId. */
+  initialRubrics?: readonly ProjectRubric[];
   /** Explicit in-process test harness only. Production defaults to OS identity enforcement. */
   enforceOsUser?: boolean;
 }
 
 const STATE_KEY = 'v3:governance';
 const leaseKey = (id: string) => `v3:lease:${id}`;
+const rubricKey = (projectId: string) => `v3:rubric:${projectId}`;
 interface GovernanceState { keyId: string; ceilings: GovernanceBudgetCeilings; allocated: GovernanceBudgetCeilings }
 interface SignedGovernanceState { state: GovernanceState; signature: string }
 interface StoredLease { grant: LeaseGrant; consumed: boolean; revoked: boolean }
@@ -91,6 +143,23 @@ const leaseBytes = (body: Omit<LeaseGrant, 'signature'>) => Buffer.from(`WazirLe
 const stateBytes = (state: GovernanceState) => Buffer.from(`WazirGovernanceState/v3\n${v3CanonicalJson(state)}`);
 const storedLeaseBytes = (lease: StoredLease) => Buffer.from(`WazirStoredLease/v3\n${v3CanonicalJson(lease)}`);
 const consumeBytes = (grant: LeaseGrant) => Buffer.from(`WazirConsumeLease/v3\n${grant.leaseId}\n${grant.executionId}\n${grant.fencingToken}`);
+const rubricChangeControlBytes = (ticketId: string, rubric: ProjectRubric) =>
+  Buffer.from(`WazirRubricChangeControl/v3\n${ticketId}\n${v3CanonicalJson(rubric)}`);
+
+export function signRubricChangeControl(principal: WazirPrincipal, ticketId: string, rubric: ProjectRubric): string {
+  if (principal.identity.principalId !== 'wazir-gov') {
+    throw new Error('Only wazir-gov can sign rubric change-control updates');
+  }
+  return principal.sign(rubricChangeControlBytes(ticketId, rubric));
+}
+
+export function verifySignedProjectRubric(signed: SignedProjectRubric, governor: PrincipalIdentity): ProjectRubric {
+  if (!signed?.rubric || !signed.ticketId || signed.governorKeyId !== governor.keyId ||
+      !verifyPrincipalSignature(governor, rubricChangeControlBytes(signed.ticketId, signed.rubric), signed.signature)) {
+    throw new Error('Invalid or tampered signed project rubric');
+  }
+  return structuredClone(signed.rubric);
+}
 
 function assertCeilings(value: GovernanceBudgetCeilings): void {
   if (!value || !Number.isSafeInteger(value.tokens) || value.tokens < 0 ||
@@ -154,6 +223,7 @@ export class WazirGovernanceKernel {
   #projectRoot?: string;
   #stagePolicies: Record<string, StagePolicySpec>;
   #requireCallerProof: boolean;
+  #rekorClient?: Pick<RekorLogClient, 'verifyInclusion'>;
 
   constructor(options: GovernanceKernelOptions) {
     assertPrincipalSeparation(options.principals);
@@ -174,6 +244,7 @@ export class WazirGovernanceKernel {
     this.#projectRoot = options.projectRoot;
     this.#stagePolicies = options.stagePolicies ?? DEFAULT_STAGE_POLICIES;
     this.#requireCallerProof = options.requireCallerProof ?? false;
+    this.#rekorClient = options.rekorClient;
     this.#ledger.transaction(() => {
       const stored = this.#ledger.getMeta(STATE_KEY);
       if (stored) {
@@ -184,6 +255,18 @@ export class WazirGovernanceKernel {
       } else {
         this.writeSignedState({ keyId: this.identity.keyId, ceilings: this.#ceilings,
           allocated: { tokens: 0, requests: 0, costUsd: 0 } });
+      }
+      for (const rubric of options.initialRubrics ?? []) {
+        if (!this.#ledger.getMeta(rubricKey(rubric.projectId))) {
+          const ticketId = 'init-seed';
+          const signed: SignedProjectRubric = {
+            rubric: structuredClone(rubric),
+            ticketId,
+            governorKeyId: this.identity.keyId,
+            signature: this.#principal.sign(rubricChangeControlBytes(ticketId, rubric)),
+          };
+          this.#ledger.setMeta(rubricKey(rubric.projectId), v3CanonicalJson(signed));
+        }
       }
     });
   }
@@ -328,24 +411,103 @@ export class WazirGovernanceKernel {
     });
   }
 
-  /** Record a verifier-signed verdict attestation into the immutable governance ledger (I12). */
-  recordVerdictAttestation(attestation: {
-    executionId: string;
-    commitSHA: string;
-    rubricVersion: string;
-    finalVerdict: string;
-    verifierKeyId: string;
-    rekorLogIndex: number | null;
-    dsseSignature: string;
-  }) {
-    if (attestation.verifierKeyId !== this.#verifier.keyId) {
-      throw new Error(`Untrusted verifier keyId: ${attestation.verifierKeyId}`);
+  getProjectRubric(projectId: string, expectedVersion?: string): SignedProjectRubric {
+    const raw = this.#ledger.getMeta(rubricKey(projectId));
+    if (!raw) {
+      throw new Error(`No kernel rubric configured for project "${projectId}"`);
     }
+    const parsed = JSON.parse(raw) as SignedProjectRubric;
+    const rubric = verifySignedProjectRubric(parsed, this.identity);
+    if (expectedVersion && rubric.rubricVersion !== expectedVersion) {
+      throw new Error(`Project "${projectId}" rubric version mismatch: expected ${expectedVersion}, got ${rubric.rubricVersion}`);
+    }
+    return parsed;
+  }
+
+  updateProjectRubric(
+    rubric: ProjectRubric,
+    changeControl: { ticketId: string; signature: string; callerSource?: string },
+  ): SignedProjectRubric {
+    if (
+      !changeControl ||
+      changeControl.callerSource === 'learning' ||
+      !changeControl.ticketId ||
+      typeof changeControl.signature !== 'string' ||
+      !verifyPrincipalSignature(this.identity, rubricChangeControlBytes(changeControl.ticketId, rubric), changeControl.signature)
+    ) {
+      this.#ledger.appendEvent('v3_rubric_update_denied', {}, {
+        projectId: rubric?.projectId,
+        callerSource: changeControl?.callerSource ?? 'unknown',
+      });
+      throw new Error('Rubric modification requires wazir-gov change-control signature; learning and external writes are forbidden');
+    }
+    const signed: SignedProjectRubric = {
+      rubric: structuredClone(rubric),
+      ticketId: changeControl.ticketId,
+      governorKeyId: this.identity.keyId,
+      signature: changeControl.signature,
+    };
+    this.#ledger.setMeta(rubricKey(rubric.projectId), v3CanonicalJson(signed));
+    this.#ledger.appendEvent('v3_rubric_updated', {}, {
+      projectId: rubric.projectId,
+      rubricVersion: rubric.rubricVersion,
+      ticketId: changeControl.ticketId,
+    });
+    return signed;
+  }
+
+  /** Record a verifier-signed verdict attestation into the immutable governance ledger (I12). */
+  recordVerdictAttestation(attestation: VerdictAttestationRecordRequest) {
+    if (!attestation || attestation.verifierKeyId !== this.#verifier.keyId) {
+      throw new Error(`Untrusted verifier keyId: ${String(attestation?.verifierKeyId)}`);
+    }
+    if (!/^[0-9a-f]{40}$/i.test(String(attestation.commitSHA ?? ''))) {
+      throw new Error('Invalid commitSHA: requires full 40-character hexadecimal git SHA');
+    }
+    const statement = verifyVerifierStatement(attestation.envelope, this.#verifier);
+    const predCommit = String(statement.predicate.commitSHA ?? '').toLowerCase();
+    if (predCommit !== attestation.commitSHA.toLowerCase()) {
+      throw new Error(`Attestation commitSHA mismatch: ${predCommit} !== ${attestation.commitSHA}`);
+    }
+    if (statement.predicate.rubricVersion !== attestation.rubricVersion) {
+      throw new Error('Attestation rubricVersion mismatch');
+    }
+    if (statement.predicate.finalVerdict !== attestation.finalVerdict) {
+      throw new Error('Attestation finalVerdict mismatch');
+    }
+    if (attestation.projectId && this.#ledger.getMeta(rubricKey(attestation.projectId))) {
+      const expected = this.getProjectRubric(attestation.projectId);
+      if (expected.rubric.rubricVersion !== attestation.rubricVersion) {
+        throw new Error(`Rubric version ${attestation.rubricVersion} does not match kernel rubric ${expected.rubric.rubricVersion}`);
+      }
+    }
+    if (!this.#rekorClient) {
+      throw new Error('Kernel requires a RekorLogClient to verify verdict inclusion proofs');
+    }
+    if (!attestation.rekorBundle || attestation.rekorBundle.kind !== 'rekor') {
+      throw new Error('Verdict recording requires an online Rekor inclusion bundle');
+    }
+    if (v3CanonicalJson(attestation.rekorBundle.envelope) !== v3CanonicalJson(attestation.envelope)) {
+      throw new Error('Rekor bundle envelope does not match verdict DSSE envelope');
+    }
+    if (!this.#rekorClient.verifyInclusion(attestation.rekorBundle, this.#verifier)) {
+      throw new Error('Invalid Rekor inclusion proof for verdict attestation');
+    }
+    const summary = {
+      executionId: attestation.executionId,
+      ...(attestation.projectId ? { projectId: attestation.projectId } : {}),
+      commitSHA: attestation.commitSHA.toLowerCase(),
+      rubricVersion: attestation.rubricVersion,
+      finalVerdict: attestation.finalVerdict,
+      verifierKeyId: attestation.verifierKeyId,
+      rekorLogIndex: attestation.rekorBundle.entry.logIndex,
+      dsseSignature: attestation.envelope.signatures[0]?.sig ?? '',
+    };
     this.#ledger.appendEvent(
       'v3_verdict_attested',
       { taskId: attestation.executionId },
-      attestation,
+      summary,
     );
-    return { kind: 'v3_verdict_attested' as const, ...attestation };
+    return { kind: 'v3_verdict_attested' as const, ...summary };
   }
 }

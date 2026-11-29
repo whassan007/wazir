@@ -11,9 +11,30 @@ function argValue(flag, fallback) {
 }
 
 const port = Number(argValue('--port', '3100'));
-const host = argValue('--host', '0.0.0.0');
+const host = argValue('--host', '127.0.0.1');
 const dataDir = argValue('--data-dir', '/var/lib/wazir-rekor');
+const keyFile = argValue('--key-file', '/etc/wazir/keys/rekor/ecdsa.key');
 const enforceOsUser = process.argv.includes('--enforce-os-user');
+
+function isTailscaleIpv4(ip) {
+  const parts = String(ip).split('.');
+  if (parts.length !== 4) return false;
+  const nums = parts.map((p) => (/^\d+$/.test(p) ? Number(p) : -1));
+  if (nums.some((n) => n < 0 || n > 255)) return false;
+  return nums[0] === 100 && nums[1] >= 64 && nums[1] <= 127;
+}
+
+if (host !== '127.0.0.1' && host !== 'localhost' && !isTailscaleIpv4(host)) {
+  console.error(`Refusing to bind wazir-rekor to non-loopback/non-Tailscale host: ${host}`);
+  process.exit(1);
+}
+
+const resolvedDataDir = path.resolve(dataDir);
+const resolvedKeyFile = path.resolve(keyFile);
+if (resolvedKeyFile === resolvedDataDir || resolvedKeyFile.startsWith(`${resolvedDataDir}${path.sep}`)) {
+  console.error(`Refusing to store Rekor signing key (${resolvedKeyFile}) inside log data directory (${resolvedDataDir})`);
+  process.exit(1);
+}
 
 if (enforceOsUser) {
   const username = userInfo().username;
@@ -23,25 +44,38 @@ if (enforceOsUser) {
   }
 }
 
-mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-const statePath = path.join(dataDir, 'rekor-state.json');
-const checkpointLogPath = path.join(dataDir, 'checkpoint.log');
+mkdirSync(resolvedDataDir, { recursive: true, mode: 0o700 });
+mkdirSync(path.dirname(resolvedKeyFile), { recursive: true, mode: 0o700 });
+const statePath = path.join(resolvedDataDir, 'rekor-state.json');
+const checkpointLogPath = path.join(resolvedDataDir, 'checkpoint.log');
 
 const sha256 = (data) => createHash('sha256').update(data).digest();
 
-let privatePem;
 let leaves = [];
 let entries = [];
+let privatePem;
 
 if (existsSync(statePath)) {
   const saved = JSON.parse(readFileSync(statePath, 'utf8'));
-  privatePem = saved.privatePem;
   leaves = saved.leaves ?? [];
   entries = saved.entries ?? [];
+  if (!existsSync(resolvedKeyFile) && saved.privatePem) {
+    privatePem = saved.privatePem;
+    writeFileSync(resolvedKeyFile, privatePem, { mode: 0o600 });
+    writeFileSync(statePath, JSON.stringify({ leaves, entries }), { mode: 0o600 });
+  }
+}
+
+if (existsSync(resolvedKeyFile)) {
+  privatePem = readFileSync(resolvedKeyFile, 'utf8');
 } else {
   const generated = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   privatePem = generated.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-  writeFileSync(statePath, JSON.stringify({ privatePem, leaves: [], entries: [] }), { mode: 0o600 });
+  writeFileSync(resolvedKeyFile, privatePem, { mode: 0o600 });
+}
+
+if (!existsSync(statePath)) {
+  writeFileSync(statePath, JSON.stringify({ leaves, entries }), { mode: 0o600 });
 }
 
 const privateKey = createPrivateKey(privatePem);
@@ -49,41 +83,44 @@ const publicKey = createPublicKey(privateKey);
 const logPublicKeyPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
 const logID = sha256(publicKey.export({ type: 'spki', format: 'der' })).toString('hex');
 
-function buildTree(leafBase64List) {
-  const leafHashes = leafBase64List.map((b64) => sha256(Buffer.concat([Buffer.from([0]), Buffer.from(b64, 'base64')])));
-  let level = leafHashes;
-  const levels = [level];
-  while (level.length > 1) {
-    const next = [];
-    for (let i = 0; i < level.length; i += 2) {
-      if (i + 1 < level.length) {
-        next.push(sha256(Buffer.concat([Buffer.from([1]), level[i], level[i + 1]])));
-      } else {
-        next.push(level[i]);
-      }
-    }
-    level = next;
-    levels.push(level);
-  }
-  return { root: levels[levels.length - 1][0], levels };
+const rfcLeafHash = (b64) => sha256(Buffer.concat([Buffer.from([0]), Buffer.from(b64, 'base64')]));
+const rfcNodeHash = (l, r) => sha256(Buffer.concat([Buffer.from([1]), l, r]));
+const largestPow2LessThan = (n) => 2 ** Math.floor(Math.log2(n - 1));
+
+function merkleRoot(leafSlice) {
+  if (leafSlice.length === 1) return rfcLeafHash(leafSlice[0]);
+  const k = largestPow2LessThan(leafSlice.length);
+  return rfcNodeHash(merkleRoot(leafSlice.slice(0, k)), merkleRoot(leafSlice.slice(k)));
 }
 
-function inclusionHashes(levels, index) {
-  const hashes = [];
-  let idx = index;
-  for (let d = 0; d < levels.length - 1; d++) {
-    const lvl = levels[d];
-    const sib = idx ^ 1;
-    if (sib < lvl.length) {
-      hashes.push(lvl[sib].toString('hex'));
-    }
-    idx = Math.floor(idx / 2);
+function inclusionHashesRfc(leafSlice, index) {
+  if (leafSlice.length === 1) return [];
+  const k = largestPow2LessThan(leafSlice.length);
+  if (index < k) {
+    return [...inclusionHashesRfc(leafSlice.slice(0, k), index), merkleRoot(leafSlice.slice(k)).toString('hex')];
   }
-  return hashes;
+  return [...inclusionHashesRfc(leafSlice.slice(k), index - k), merkleRoot(leafSlice.slice(0, k)).toString('hex')];
+}
+
+function consistencySubproof(m, leafSlice, startFromM) {
+  const n = leafSlice.length;
+  if (m === n) {
+    return startFromM ? [] : [merkleRoot(leafSlice)];
+  }
+  const k = largestPow2LessThan(n);
+  if (m <= k) {
+    return [...consistencySubproof(m, leafSlice.slice(0, k), startFromM), merkleRoot(leafSlice.slice(k))];
+  }
+  return [...consistencySubproof(m - k, leafSlice.slice(k), false), merkleRoot(leafSlice.slice(0, k))];
+}
+
+function consistencyHashesRfc(leafSlice, firstSize, secondSize) {
+  if (firstSize === secondSize) return [];
+  return consistencySubproof(firstSize, leafSlice.slice(0, secondSize), true).map((b) => b.toString('hex'));
 }
 
 function persistState() {
-  writeFileSync(statePath, JSON.stringify({ privatePem, leaves, entries }), { mode: 0o600 });
+  writeFileSync(statePath, JSON.stringify({ leaves, entries }), { mode: 0o600 });
 }
 
 const server = createServer(async (req, res) => {
@@ -104,12 +141,38 @@ const server = createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && url.pathname === '/api/v1/log/checkpoint') {
-    const tree = leaves.length > 0 ? buildTree(leaves) : null;
+    const root = leaves.length > 0 ? merkleRoot(leaves) : null;
     const body = JSON.stringify({
       logID,
       treeSize: leaves.length,
-      rootHash: tree ? tree.root.toString('hex') : null,
+      rootHash: root ? root.toString('hex') : null,
       latestCheckpoint: entries.length > 0 ? entries[entries.length - 1].verification.inclusionProof.checkpoint : null,
+    });
+    res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
+    res.end(body);
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/v1/log/proof') {
+    const firstSize = Number(url.searchParams.get('firstSize') ?? '0');
+    const lastSize = Number(url.searchParams.get('lastSize') ?? String(leaves.length));
+    if (!Number.isInteger(firstSize) || !Number.isInteger(lastSize) || firstSize <= 0 || firstSize > lastSize || lastSize > leaves.length) {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Invalid firstSize or lastSize for consistency proof' }));
+      return;
+    }
+    const firstRootHash = merkleRoot(leaves.slice(0, firstSize)).toString('hex');
+    const secondRootHash = merkleRoot(leaves.slice(0, lastSize)).toString('hex');
+    const hashes = consistencyHashesRfc(leaves, firstSize, lastSize);
+    const body = JSON.stringify({
+      logID,
+      firstSize,
+      secondSize: lastSize,
+      firstRootHash,
+      secondRootHash,
+      hashes,
+      firstCheckpoint: entries[firstSize - 1]?.verification?.inclusionProof?.checkpoint,
+      secondCheckpoint: entries[lastSize - 1]?.verification?.inclusionProof?.checkpoint,
     });
     res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
     res.end(body);
@@ -148,8 +211,8 @@ const server = createServer(async (req, res) => {
 
     const logIndex = leaves.length;
     leaves.push(entryBody.toString('base64'));
-    const { root, levels } = buildTree(leaves);
-    const hashes = inclusionHashes(levels, logIndex);
+    const root = merkleRoot(leaves);
+    const hashes = inclusionHashesRfc(leaves, logIndex);
     const checkpoint = `wazir-rekor\n${leaves.length}\n${root.toString('base64')}\n`;
     const noteSig = Buffer.concat([Buffer.alloc(4), sign('sha256', Buffer.from(checkpoint), privateKey)]).toString('base64');
     const signedCheckpoint = `${checkpoint}\n— wazir-rekor ${noteSig}\n`;

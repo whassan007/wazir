@@ -304,27 +304,36 @@ export interface SubprocessAcpTransportOptions {
   command?: string;
   args?: readonly string[];
   timeoutMs?: number;
+  protocol?: 'jsonl-mock' | 'jsonrpc-acp';
+  remoteCwd?: string;
+  env?: Record<string, string>;
 }
 
 /**
- * Spawns an external ACP-compatible harness subprocess (e.g., pinned `deepseek-harness`)
- * inside `worktreeRoot` with sanitized untrusted env and JSON-lines stdio framing.
+ * Spawns an external ACP-compatible harness subprocess (e.g., `qwen --acp` or pinned `deepseek-harness`)
+ * inside `worktreeRoot` with sanitized untrusted env and JSON-lines / JSON-RPC 2.0 ACP stdio framing.
  */
 export class SubprocessAcpTransport implements AcpTransport {
   #command: string;
   #args: readonly string[];
   #timeoutMs: number;
+  #protocol: 'jsonl-mock' | 'jsonrpc-acp';
+  #remoteCwd?: string;
+  #extraEnv: Record<string, string>;
 
   constructor(options: SubprocessAcpTransportOptions = {}) {
     this.#command = options.command ?? 'deepseek-harness';
     this.#args = [...(options.args ?? ['--acp'])];
     this.#timeoutMs = options.timeoutMs ?? 30_000;
+    this.#protocol = options.protocol ?? (this.#args.includes('--acp') ? 'jsonrpc-acp' : 'jsonl-mock');
+    this.#remoteCwd = options.remoteCwd;
+    this.#extraEnv = { ...(options.env ?? {}) };
   }
 
   async startSession(input: AcpSessionStartInput): Promise<AcpSessionHandle> {
     const child = spawn(this.#command, [...this.#args], {
       cwd: input.worktreeRoot,
-      env: { ...input.env, PATH: process.env.PATH ?? '/usr/bin:/bin' },
+      env: { ...input.env, ...this.#extraEnv, PATH: process.env.PATH ?? '/usr/bin:/bin' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     const sessionId = `acp-proc-${child.pid ?? 'unknown'}-${input.executionId}`;
@@ -335,6 +344,8 @@ export class SubprocessAcpTransport implements AcpTransport {
         new Promise<void>((resolve, reject) => {
           let buffer = '';
           let stderr = '';
+          let acpSessionId = sessionId;
+          let stage: 'init' | 'new_session' | 'prompt' | 'done' = this.#protocol === 'jsonrpc-acp' ? 'init' : 'prompt';
           const timer = setTimeout(() => {
             child.kill('SIGKILL');
             reject(new Error(`ACP subprocess timed out after ${this.#timeoutMs}ms`));
@@ -347,15 +358,79 @@ export class SubprocessAcpTransport implements AcpTransport {
             child.removeAllListeners();
           };
 
+          const writeRpc = (msg: Record<string, unknown>) => {
+            child.stdin?.write(`${JSON.stringify(msg)}\n`);
+          };
+
+          const handleLine = (trimmed: string) => {
+            if (!trimmed || !trimmed.startsWith('{')) return;
+            const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+            if (this.#protocol === 'jsonl-mock') {
+              onEvent(parsed as unknown as AcpRawEvent);
+              return;
+            }
+            if (parsed.error) {
+              throw new Error(`ACP JSON-RPC error: ${JSON.stringify(parsed.error)}`);
+            }
+            if (typeof parsed.method === 'string' && parsed.id !== undefined) {
+              writeRpc({
+                jsonrpc: '2.0',
+                id: parsed.id,
+                result: { prompts: [], messages: [], outcome: { outcome: 'cancelled' } },
+              });
+              return;
+            }
+            if (parsed.id === 1 && stage === 'init') {
+              stage = 'new_session';
+              writeRpc({
+                jsonrpc: '2.0',
+                id: 2,
+                method: 'session/new',
+                params: { cwd: this.#remoteCwd ?? input.worktreeRoot, mcpServers: [] },
+              });
+              return;
+            }
+            if (parsed.id === 2 && stage === 'new_session') {
+              const res = (parsed.result ?? {}) as { sessionId?: string };
+              acpSessionId = res.sessionId ?? sessionId;
+              stage = 'prompt';
+              writeRpc({
+                jsonrpc: '2.0',
+                id: 3,
+                method: 'session/prompt',
+                params: { sessionId: acpSessionId, prompt: [{ type: 'text', text: prompt }] },
+              });
+              return;
+            }
+            if (parsed.method === 'session/update') {
+              const params = (parsed.params ?? {}) as { update?: Record<string, unknown> };
+              const update = params.update ?? {};
+              onEvent({
+                type: String(update.sessionUpdate ?? 'session_update'),
+                payload: update,
+              });
+              return;
+            }
+            if (parsed.id === 3 && stage === 'prompt') {
+              stage = 'done';
+              onEvent({
+                type: 'result',
+                payload: (parsed.result ?? {}) as Record<string, unknown>,
+              });
+              child.stdin?.end();
+              if (!child.killed) child.kill('SIGTERM');
+              cleanup();
+              resolve();
+            }
+          };
+
           child.stdout?.on('data', (chunk: Buffer | string) => {
             buffer += chunk.toString();
             const lines = buffer.split('\n');
             buffer = lines.pop() ?? '';
             for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed) continue;
               try {
-                onEvent(JSON.parse(trimmed) as AcpRawEvent);
+                handleLine(line.trim());
               } catch (err) {
                 cleanup();
                 reject(err instanceof Error ? err : new Error(String(err)));
@@ -374,14 +449,19 @@ export class SubprocessAcpTransport implements AcpTransport {
           });
 
           child.once('close', code => {
+            if (stage === 'done') return;
             cleanup();
             if (buffer.trim()) {
               try {
-                onEvent(JSON.parse(buffer.trim()) as AcpRawEvent);
+                handleLine(buffer.trim());
               } catch (err) {
                 reject(err instanceof Error ? err : new Error(String(err)));
                 return;
               }
+            }
+            if (this.#protocol === 'jsonrpc-acp') {
+              reject(new Error(`ACP subprocess closed before completing prompt (code=${code}, stage=${stage}): ${stderr.trim()}`));
+              return;
             }
             if (code === 0) {
               resolve();
@@ -390,8 +470,17 @@ export class SubprocessAcpTransport implements AcpTransport {
             }
           });
 
-          child.stdin?.write(`${JSON.stringify({ type: 'prompt', prompt })}\n`);
-          child.stdin?.end();
+          if (this.#protocol === 'jsonrpc-acp') {
+            writeRpc({
+              jsonrpc: '2.0',
+              id: 1,
+              method: 'initialize',
+              params: { protocolVersion: 1, clientCapabilities: {} },
+            });
+          } else {
+            child.stdin?.write(`${JSON.stringify({ type: 'prompt', prompt })}\n`);
+            child.stdin?.end();
+          }
         }),
       close: async () => {
         if (!child.killed) {

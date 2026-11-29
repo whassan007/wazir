@@ -43,6 +43,22 @@ const makeTempDir = (prefix = 'wazir-v3-wave34-'): string => {
   return dir;
 };
 
+function createTempGitRepo(files: Record<string, string> = { 'marker.txt': 'v3' }): { repoDir: string; commitSHA: string } {
+  const repoDir = makeTempDir('wazir-git-repo-');
+  execFileSync('git', ['init'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.email', 'test@wazir.dev'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.name', 'Wazir Test'], { cwd: repoDir });
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(repoDir, rel);
+    mkdirSync(path.dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  }
+  execFileSync('git', ['add', '.'], { cwd: repoDir });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+  const commitSHA = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim();
+  return { repoDir, commitSHA };
+}
+
 afterEach(() => {
   for (const ledger of ledgers.splice(0)) ledger.close();
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -141,9 +157,8 @@ function createKernel(projectRoot: string): WazirGovernanceKernel {
 }
 
 describe('Wazir V3 Verifier Process', () => {
-  it('re-runs deterministic checks in an isolated sandbox directory and ignores harness-reported results', async () => {
-    const workspaceDir = makeTempDir('wazir-ws-');
-    writeFileSync(path.join(workspaceDir, 'marker.txt'), 'v3');
+  it('re-runs deterministic checks in an isolated git worktree and ignores harness-reported results', async () => {
+    const { repoDir, commitSHA } = createTempGitRepo({ 'marker.txt': 'v3' });
     const rekorClient = createMockRekorClient();
     const observedSandboxDirs: string[] = [];
     const observedEnvs: Record<string, string>[] = [];
@@ -155,11 +170,23 @@ describe('Wazir V3 Verifier Process', () => {
         principals: identities,
         rekorClient,
         enforceOsUser: false,
+        trustedSuite: {
+          repoPath: repoDir,
+          checks: [
+            { name: 'build', command: 'npm', args: ['run', 'build'] },
+            { name: 'unit-tests', command: 'npm', args: ['test'] },
+          ],
+          swebench: {
+            FAIL_TO_PASS: [{ name: 'fix_bug', passed: true }],
+            PASS_TO_PASS: [{ name: 'existing_ok', passed: true }],
+          },
+          harnessSandboxed: true,
+        },
         sandboxRunner: async (check, ctx) => {
           observedSandboxDirs.push(ctx.sandboxDir);
           observedEnvs.push(ctx.env);
           expect(existsSync(path.join(ctx.sandboxDir, 'marker.txt'))).toBe(true);
-          expect(ctx.sandboxDir).not.toBe(workspaceDir);
+          expect(ctx.sandboxDir).not.toBe(repoDir);
           // Even though harness reported passed: true, the real check fails here
           return check.name === 'unit-tests'
             ? { exitCode: 1, stdout: '', stderr: 'assertion failed' }
@@ -168,18 +195,7 @@ describe('Wazir V3 Verifier Process', () => {
       });
 
       const outcome = await verifier.verifyAndAttest({
-        commitSHA: 'a'.repeat(40),
-        rubricVersion: 'v3.0',
-        workspaceDir,
-        checks: [
-          { name: 'build', command: 'npm', args: ['run', 'build'] },
-          { name: 'unit-tests', command: 'npm', args: ['test'] },
-        ],
-        swebench: {
-          FAIL_TO_PASS: [{ name: 'fix_bug', passed: true }],
-          PASS_TO_PASS: [{ name: 'existing_ok', passed: true }],
-        },
-        harnessSandboxed: true,
+        commitSHA,
         llmJudgeVerdict: 'passed',
         harnessReported: { passed: true, verdict: 'passed' },
       });
@@ -192,6 +208,23 @@ describe('Wazir V3 Verifier Process', () => {
       expect(outcome.regoVerdict).toBe('failed');
       expect(outcome.finalVerdict).toBe('failed');
       expect(outcome.rekorBundle.kind).toBe('rekor');
+
+      // Rejects caller-supplied checks, empty/short SHAs, and non-git repository
+      await expect(
+        verifier.verifyAndAttest({ commitSHA, checks: [{ name: 'x', command: 'true' }] } as never),
+      ).rejects.toThrow(/kernel-owned/);
+      await expect(verifier.verifyAndAttest({ commitSHA: '' })).rejects.toThrow(/40-character/);
+      await expect(verifier.verifyAndAttest({ commitSHA: 'deadbeef' })).rejects.toThrow(/40-character/);
+
+      const nonGitDir = makeTempDir('wazir-nongit-');
+      const nonGitVerifier = new WazirVerifierProcess({
+        principal: ver,
+        principals: identities,
+        rekorClient,
+        enforceOsUser: false,
+        trustedSuite: { repoPath: nonGitDir, checks: [{ name: 'x', command: 'true' }] },
+      });
+      await expect(nonGitVerifier.verifyAndAttest({ commitSHA })).rejects.toThrow(/not a valid git repository/);
     } finally {
       delete process.env.WAZIR_PRIVATE_TEST_SECRET;
     }
@@ -295,24 +328,26 @@ describe('Wazir V3 Verifier Process', () => {
 
   it('signs DSSE/in-toto v1 attestation, logs in Rekor, and enforces release gate', async () => {
     const rekorClient = createMockRekorClient();
-    const commitSHA = 'b'.repeat(40);
+    const { repoDir, commitSHA } = createTempGitRepo();
     const verifier = new WazirVerifierProcess({
       principal: ver,
       principals: identities,
       rekorClient,
       enforceOsUser: false,
+      trustedSuite: {
+        repoPath: repoDir,
+        checks: [{ name: 'test', command: 'echo', args: ['ok'] }],
+        swebench: {
+          FAIL_TO_PASS: [{ name: 'f2p_1', passed: true }],
+          PASS_TO_PASS: [{ name: 'p2p_1', passed: true }],
+        },
+        harnessSandboxed: true,
+      },
       sandboxRunner: async () => ({ exitCode: 0, stdout: 'ok', stderr: '' }),
     });
 
     const outcome = await verifier.verifyAndAttest({
       commitSHA,
-      rubricVersion: 'v3.0',
-      checks: [{ name: 'test', command: 'echo', args: ['ok'] }],
-      swebench: {
-        FAIL_TO_PASS: [{ name: 'f2p_1', passed: true }],
-        PASS_TO_PASS: [{ name: 'p2p_1', passed: true }],
-      },
-      harnessSandboxed: true,
       llmJudgeVerdict: 'passed',
     });
 
@@ -370,13 +405,6 @@ describe('Wazir V3 Verifier Process', () => {
     // Warn verdict must also be rejected by release gate
     const warnOutcome = await verifier.verifyAndAttest({
       commitSHA,
-      rubricVersion: 'v3.0',
-      checks: [{ name: 'test', command: 'echo', args: ['ok'] }],
-      swebench: {
-        FAIL_TO_PASS: [{ name: 'f2p_1', passed: true }],
-        PASS_TO_PASS: [{ name: 'p2p_1', passed: true }],
-      },
-      harnessSandboxed: true,
       llmJudgeVerdict: 'warn',
     });
     expect(warnOutcome.finalVerdict).toBe('warn');
@@ -586,6 +614,7 @@ describe('ACP Untrusted Harness Driver (Pinned DeepSeek Harness)', () => {
       rekorClient: createMockRekorClient(),
       enforceOsUser: false,
       trustedSuite: {
+        repoPath: repoDir,
         checks: [{ name: 'trusted-node', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
         swebench: {
           FAIL_TO_PASS: [{ name: 'real-fix', command: process.execPath, args: ['-e', 'process.exit(1)'], passed: true }],
@@ -598,22 +627,12 @@ describe('ACP Untrusted Harness Driver (Pinned DeepSeek Harness)', () => {
     await expect(
       verifier.verifyAndAttest({
         commitSHA: '0000000000000000000000000000000000000000',
-        rubricVersion: 'v3.0',
-        workspaceDir: repoDir,
-        checks: [{ name: 'caller-echo', command: 'echo', args: ['hi'] }],
-        swebench: { FAIL_TO_PASS: [{ name: 'fake', passed: true }], PASS_TO_PASS: [] },
-        harnessSandboxed: true,
       }),
-    ).rejects.toThrow(/Workspace HEAD/);
+    ).rejects.toThrow(/worktree|not a valid object|HEAD/i);
 
     // Matching commitSHA runs trustedSuite and ignores caller's `passed: true` boolean on failing SWE-bench test
     const outcome = await verifier.verifyAndAttest({
       commitSHA: headSha,
-      rubricVersion: 'v3.0',
-      workspaceDir: repoDir,
-      checks: [{ name: 'caller-echo', command: 'echo', args: ['hi'] }],
-      swebench: { FAIL_TO_PASS: [{ name: 'fake', passed: true }], PASS_TO_PASS: [] },
-      harnessSandboxed: true,
     });
     expect(outcome.sandboxChecks[0].name).toBe('trusted-node');
     expect(outcome.swebench.passed).toBe(false);
