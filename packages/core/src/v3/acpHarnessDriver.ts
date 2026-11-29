@@ -1,8 +1,8 @@
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { verifyLeaseGrant, type LeaseContext, type LeaseGrant } from './governanceKernel.js';
-import type { GovernanceLeasePort } from './orchestratorProcess.js';
-import type { PrincipalIdentity } from './principals.js';
+import type { CallerLeaseProof, GovernanceLeasePort } from './orchestratorProcess.js';
+import type { PrincipalIdentity, WazirPrincipal } from './principals.js';
 
 export const PINNED_DEEPSEEK_HARNESS_DESCRIPTOR = Object.freeze({
   name: 'deepseek-harness',
@@ -52,7 +52,8 @@ export interface AcpHarnessDriverOptions {
   worktreeRoot: string;
   governor: PrincipalIdentity;
   orchestrator: PrincipalIdentity;
-  governance?: GovernanceLeasePort;
+  orchestratorPrincipal?: WazirPrincipal;
+  governance: GovernanceLeasePort;
   transport: AcpTransport;
   clock?: () => number;
   redactStrings?: readonly string[];
@@ -102,7 +103,19 @@ export function resolveContainedWorktreePath(worktreeRoot: string, targetPath: s
 
   assertWithinRoot(realRoot, candidate, targetPath);
 
-  const realCandidate = safeRealpath(candidate);
+  // Resolve the nearest existing ancestor so `symlink-to-outside/newfile.txt` cannot bypass containment.
+  let existing = candidate;
+  while (!existsSync(existing)) {
+    const parent = path.dirname(existing);
+    if (parent === existing) break;
+    existing = parent;
+  }
+  const realExisting = safeRealpath(existing);
+  assertWithinRoot(realRoot, realExisting, targetPath);
+
+  const realCandidate = existing === candidate
+    ? realExisting
+    : path.join(realExisting, path.relative(existing, candidate));
   assertWithinRoot(realRoot, realCandidate, targetPath);
 
   return realCandidate;
@@ -179,6 +192,9 @@ export class AcpHarnessDriver {
     if (!options.orchestrator || options.orchestrator.principalId !== 'wazir-orch') {
       throw new Error('ACP driver requires wazir-orch orchestrator identity');
     }
+    if (!options.governance) {
+      throw new Error('ACP driver requires a GovernanceLeasePort to consume leases');
+    }
     this.worktreeRoot = safeRealpath(path.resolve(options.worktreeRoot));
     this.#governor = Object.freeze({ ...options.governor });
     this.#orchestrator = Object.freeze({ ...options.orchestrator });
@@ -193,20 +209,37 @@ export class AcpHarnessDriver {
     if (context.operation !== 'dispatch') {
       throw new Error('ACP harness driver requires a dispatch LeaseGrant');
     }
+    if (!['acp_harness', 'shell'].includes(context.action.tool)) {
+      throw new Error('ACP harness driver requires an acp_harness or shell dispatch LeaseGrant');
+    }
+    if (typeof context.action.input.prompt === 'string' && context.action.input.prompt !== request.prompt) {
+      throw new Error('ACP prompt does not match LeaseGrant action.input.prompt');
+    }
+    if (typeof context.action.input.targetPath === 'string' && request.targetPath !== context.action.input.targetPath) {
+      throw new Error('ACP targetPath does not match LeaseGrant action.input.targetPath');
+    }
     if (!verifyLeaseGrant(grant, this.#governor, this.#orchestrator, context, now)) {
       throw new Error('Missing, tampered, or expired wazir-gov LeaseGrant');
     }
     if (request.targetPath !== undefined) {
       resolveContainedWorktreePath(this.worktreeRoot, request.targetPath);
     }
-    if (this.#options.governance) {
-      const consumed = await this.#options.governance.consumeLease(
-        structuredClone(grant),
-        structuredClone(context),
-      );
-      if (consumed !== true) {
-        throw new Error('Governance denied lease consumption for ACP session');
-      }
+    const callerProof: CallerLeaseProof | undefined = this.#options.orchestratorPrincipal
+      ? {
+          principalId: 'wazir-orch',
+          keyId: this.#orchestrator.keyId,
+          signature: this.#options.orchestratorPrincipal.sign(
+            Buffer.from(`WazirConsumeLease/v3\n${grant.leaseId}\n${grant.executionId}\n${grant.fencingToken}`),
+          ),
+        }
+      : undefined;
+    const consumed = await this.#options.governance.consumeLease(
+      structuredClone(grant),
+      structuredClone(context),
+      callerProof,
+    );
+    if (consumed !== true) {
+      throw new Error('Governance denied lease consumption for ACP session');
     }
 
     const redactStrings = [

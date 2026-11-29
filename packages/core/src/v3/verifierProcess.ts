@@ -57,7 +57,10 @@ export type SandboxCommandRunner = (
 
 export interface SWEBenchTestCase {
   name: string;
-  passed: boolean;
+  passed?: boolean;
+  command?: string;
+  args?: readonly string[];
+  timeoutMs?: number;
 }
 
 export interface SWEBenchInput {
@@ -91,6 +94,13 @@ export interface OpaWasmEvaluator {
   evaluate(input: RegoRubricInput): RegoRubricResult | Promise<RegoRubricResult>;
 }
 
+export interface TrustedVerifierSuite {
+  checks: readonly SandboxCheckCommand[];
+  swebench?: SWEBenchInput;
+  harnessSandboxed?: boolean;
+  blockingViolations?: readonly string[];
+}
+
 export interface VerifierProcessOptions {
   principal: WazirPrincipal;
   principals: readonly PrincipalIdentity[];
@@ -99,6 +109,7 @@ export interface VerifierProcessOptions {
   rubricPath?: string;
   sandboxRunner?: SandboxCommandRunner;
   sandboxBaseDir?: string;
+  trustedSuite?: TrustedVerifierSuite;
   /** Explicit in-process test harness only. Production defaults to OS identity enforcement. */
   enforceOsUser?: boolean;
 }
@@ -239,20 +250,33 @@ export async function evaluateRegoRubric(
   };
 }
 
-const SENSITIVE_ENV_PATTERN = /(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|WAZIR_PRIVATE)/i;
+const ALLOWED_SANDBOX_ENV_KEYS = ['PATH', 'LANG', 'LC_ALL', 'TZ', 'TERM'] as const;
 
-function sanitizedSandboxEnv(): Record<string, string> {
+export function sanitizedSandboxEnv(sandboxDir: string): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (typeof value === 'string' && !SENSITIVE_ENV_PATTERN.test(key)) {
+  for (const key of ALLOWED_SANDBOX_ENV_KEYS) {
+    const value = process.env[key];
+    if (typeof value === 'string') {
       env[key] = value;
     }
   }
+  env.HOME = sandboxDir;
+  env.TMPDIR = sandboxDir;
   env.WAZIR_VERIFIER_SANDBOX = '1';
   return env;
 }
 
 const defaultSandboxRunner: SandboxCommandRunner = async (check, context) => {
+  const allTokens = [check.command, ...(check.args ?? [])];
+  for (const token of allTokens) {
+    if (token.includes('/etc/wazir/keys') || token.split(/[\\/]+/).includes('..')) {
+      return {
+        exitCode: 1,
+        stdout: '',
+        stderr: `Sandbox rejected restricted path or traversal in command: ${token}`,
+      };
+    }
+  }
   try {
     const { stdout, stderr } = await execFileAsync(check.command, [...(check.args ?? [])], {
       cwd: context.sandboxDir,
@@ -321,7 +345,8 @@ export class WazirVerifierProcess {
     if (!request.rubricVersion || typeof request.rubricVersion !== 'string') {
       throw new Error('Verification requires rubricVersion');
     }
-    if (!Array.isArray(request.checks) || request.checks.length === 0) {
+    const checksToRun = this.#options.trustedSuite?.checks ?? request.checks;
+    if (!Array.isArray(checksToRun) || checksToRun.length === 0) {
       throw new Error('Verification requires at least one deterministic check');
     }
     const rekorClient = request.rekorClient ?? this.#options.rekorClient;
@@ -329,17 +354,41 @@ export class WazirVerifierProcess {
       throw new Error('Verification requires a RekorLogClient');
     }
 
+    if (request.workspaceDir && existsSync(path.join(request.workspaceDir, '.git'))) {
+      const { stdout } = await execFileAsync('git', ['-C', request.workspaceDir, 'rev-parse', 'HEAD'], {
+        timeout: 10_000,
+      });
+      const resolvedHead = stdout.trim().toLowerCase();
+      const expectedSha = request.commitSHA.trim().toLowerCase();
+      if (!resolvedHead || !resolvedHead.startsWith(expectedSha)) {
+        throw new Error(`Workspace HEAD (${resolvedHead}) does not match commitSHA (${request.commitSHA})`);
+      }
+    }
+
     const sandboxBase = this.#options.sandboxBaseDir ?? os.tmpdir();
     const sandboxDir = await mkdtemp(path.join(sandboxBase, 'wazir-ver-sandbox-'));
     const runner = this.#options.sandboxRunner ?? defaultSandboxRunner;
-    const env = sanitizedSandboxEnv();
+    const env = sanitizedSandboxEnv(sandboxDir);
+
+    const sourceSweBench = this.#options.trustedSuite?.swebench ?? request.swebench;
+    const evaluateSweCase = async (tc: SWEBenchTestCase): Promise<SWEBenchTestCase> => {
+      if (tc.command) {
+        const res = await runner(
+          { name: tc.name, command: tc.command, args: tc.args, timeoutMs: tc.timeoutMs },
+          { sandboxDir, env },
+        );
+        return { ...tc, passed: res.exitCode === 0 };
+      }
+      return { ...tc, passed: tc.passed === true };
+    };
 
     let sandboxChecks: SandboxCheckResult[] = [];
+    let executedSweBench: SWEBenchInput;
     try {
       if (request.workspaceDir) {
         await cp(request.workspaceDir, sandboxDir, { recursive: true });
       }
-      for (const check of request.checks) {
+      for (const check of checksToRun) {
         const res = await runner(check, { sandboxDir, env });
         sandboxChecks.push({
           name: check.name,
@@ -350,6 +399,9 @@ export class WazirVerifierProcess {
           sandboxDir,
         });
       }
+      const failToPass = await Promise.all(sourceSweBench.FAIL_TO_PASS.map(evaluateSweCase));
+      const passToPass = await Promise.all(sourceSweBench.PASS_TO_PASS.map(evaluateSweCase));
+      executedSweBench = { FAIL_TO_PASS: failToPass, PASS_TO_PASS: passToPass };
     } finally {
       await rm(sandboxDir, { recursive: true, force: true });
     }
@@ -357,15 +409,20 @@ export class WazirVerifierProcess {
     const deterministicPassed = sandboxChecks.length > 0 && sandboxChecks.every(c => c.passed);
     const deterministicVerdict: VerifierVerdict = deterministicPassed ? 'passed' : 'failed';
 
-    const swebench = evaluateSWEBenchGrade(request.swebench);
+    const swebench = evaluateSWEBenchGrade(executedSweBench);
+    const mergedBlocking = [
+      ...(this.#options.trustedSuite?.blockingViolations ?? []),
+      ...(request.blockingViolations ?? []),
+    ];
+    const harnessSandboxed = this.#options.trustedSuite?.harnessSandboxed ?? (request.harnessSandboxed === true);
 
     const rego = await evaluateRegoRubric(
       {
         deterministic_passed: deterministicPassed,
         swebench_passed: swebench.passed,
-        harness_sandboxed: request.harnessSandboxed === true,
+        harness_sandboxed: harnessSandboxed,
         rubric_version: request.rubricVersion,
-        blocking_violations: request.blockingViolations ?? [],
+        blocking_violations: mergedBlocking,
       },
       {
         opaEvaluator: this.#options.opaEvaluator,

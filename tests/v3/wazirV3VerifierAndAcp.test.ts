@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -16,6 +17,7 @@ import {
   evaluateReleaseGate,
   evaluateSWEBenchGrade,
   resolveContainedWorktreePath,
+  sanitizedSandboxEnv,
   v3CanonicalJson,
   verifyVerifierStatement,
   type AcpSanitizedEvent,
@@ -549,5 +551,72 @@ describe('ACP Untrusted Harness Driver (Pinned DeepSeek Harness)', () => {
         prompt: 'write outside',
       }),
     ).rejects.toThrow(/escape/);
+  });
+
+  it('rejects symlink-to-outside/newfile traversal, strips arbitrary env vars, and binds commitSHA to git HEAD', async () => {
+    const root = makeTempDir('wazir-acp-symlink-');
+    const outside = makeTempDir('wazir-acp-outside-');
+    symlinkSync(outside, path.join(root, 'escape-dir'));
+    expect(() => resolveContainedWorktreePath(root, 'escape-dir/newfile.txt')).toThrow(/escape/);
+
+    process.env.DEMO_PAT = 'ghp_secret_canary';
+    try {
+      const sandboxDir = makeTempDir('wazir-env-');
+      const env = sanitizedSandboxEnv(sandboxDir);
+      expect(env.DEMO_PAT).toBeUndefined();
+      expect(env.HOME).toBe(sandboxDir);
+      expect(env.TMPDIR).toBe(sandboxDir);
+      expect(env.WAZIR_VERIFIER_SANDBOX).toBe('1');
+    } finally {
+      delete process.env.DEMO_PAT;
+    }
+
+    const repoDir = makeTempDir('wazir-git-ws-');
+    execFileSync('git', ['init'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.email', 'test@wazir.dev'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.name', 'Wazir Test'], { cwd: repoDir });
+    writeFileSync(path.join(repoDir, 'file.txt'), 'v3');
+    execFileSync('git', ['add', '.'], { cwd: repoDir });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+    const headSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim();
+
+    const verifier = new WazirVerifierProcess({
+      principal: ver,
+      principals: identities,
+      rekorClient: createMockRekorClient(),
+      enforceOsUser: false,
+      trustedSuite: {
+        checks: [{ name: 'trusted-node', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+        swebench: {
+          FAIL_TO_PASS: [{ name: 'real-fix', command: process.execPath, args: ['-e', 'process.exit(1)'], passed: true }],
+          PASS_TO_PASS: [{ name: 'reg', passed: true }],
+        },
+      },
+    });
+
+    // Mismatched commitSHA must fail closed before running checks
+    await expect(
+      verifier.verifyAndAttest({
+        commitSHA: '0000000000000000000000000000000000000000',
+        rubricVersion: 'v3.0',
+        workspaceDir: repoDir,
+        checks: [{ name: 'caller-echo', command: 'echo', args: ['hi'] }],
+        swebench: { FAIL_TO_PASS: [{ name: 'fake', passed: true }], PASS_TO_PASS: [] },
+        harnessSandboxed: true,
+      }),
+    ).rejects.toThrow(/Workspace HEAD/);
+
+    // Matching commitSHA runs trustedSuite and ignores caller's `passed: true` boolean on failing SWE-bench test
+    const outcome = await verifier.verifyAndAttest({
+      commitSHA: headSha,
+      rubricVersion: 'v3.0',
+      workspaceDir: repoDir,
+      checks: [{ name: 'caller-echo', command: 'echo', args: ['hi'] }],
+      swebench: { FAIL_TO_PASS: [{ name: 'fake', passed: true }], PASS_TO_PASS: [] },
+      harnessSandboxed: true,
+    });
+    expect(outcome.sandboxChecks[0].name).toBe('trusted-node');
+    expect(outcome.swebench.passed).toBe(false);
+    expect(outcome.finalVerdict).toBe('failed');
   });
 });
