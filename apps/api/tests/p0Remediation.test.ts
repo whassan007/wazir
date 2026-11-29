@@ -181,6 +181,15 @@ const MATRIX: Record<string, Scope> = {
   'DELETE /api/v1/diagnostics/events': 'viewer',
   'POST /api/v1/diagnostics/triage': 'viewer',
 
+  // OS Engine & Ubuntu runtime routes
+  'GET /api/v1/os/engine': 'viewer',
+  'POST /api/v1/os/engine': 'operator',
+  'POST /api/v1/os/engine/resolve': 'viewer',
+  'GET /api/v1/ubuntu/settings': 'viewer',
+  'POST /api/v1/ubuntu/settings': 'operator',
+  'GET /api/v1/ubuntu/backends': 'viewer',
+  'POST /api/v1/ubuntu/backends/use': 'operator',
+
   // Remote checkpoint transport uses its own optional shared secret.
   'POST /api/v1/checkpoints/manifests': 'checkpoint-transport',
   'PUT /api/v1/checkpoints/blobs/:hash': 'checkpoint-transport',
