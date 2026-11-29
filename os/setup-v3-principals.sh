@@ -27,17 +27,21 @@ for user in wazir-gov wazir-orch wazir-ver; do
     fi
 done
 
-# Create directories and set permissions
+# Create directories, generate Ed25519 keys, and set owner-only permissions
 for dir in gov orch ver; do
+    owner="wazir-$dir"
     if $DRY_RUN; then
-        echo "Would create directory: /etc/wazir/keys/$dir"
-        echo "Would set permissions for /etc/wazir/keys/$dir to 700"
-        echo "Would set permissions for /etc/wazir/keys/$dir/* to 0600"
+        echo "Would create directory: /etc/wazir/keys/$dir (owner $owner, mode 700)"
+        echo "Would generate Ed25519 key: /etc/wazir/keys/$dir/ed25519.key (owner $owner, mode 0600)"
     else
         sudo mkdir -p "/etc/wazir/keys/$dir"
+        sudo chown "$owner:$owner" "/etc/wazir/keys/$dir"
         sudo chmod 700 "/etc/wazir/keys/$dir"
-        sudo touch "/etc/wazir/keys/$dir/.keep"
-        sudo chmod 0600 "/etc/wazir/keys/$dir/.keep"
+        if [[ ! -f "/etc/wazir/keys/$dir/ed25519.key" ]]; then
+            sudo openssl genpkey -algorithm ED25519 -out "/etc/wazir/keys/$dir/ed25519.key"
+        fi
+        sudo chown "$owner:$owner" "/etc/wazir/keys/$dir/ed25519.key"
+        sudo chmod 0600 "/etc/wazir/keys/$dir/ed25519.key"
     fi
 done
 
