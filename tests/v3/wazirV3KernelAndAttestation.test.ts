@@ -12,6 +12,7 @@ import {
 } from '../../packages/core/src/v3/index.js';
 import { PolicyEngine } from '../../packages/core/src/services/policyEngine.js';
 import { AccountRegistry, DEFAULT_POLICY, ResourceLedger, TokenBudgetManager } from '../../packages/core/src/resources/index.js';
+import { NVIDIA_STACK_POLICY, validateNvidiaStackSelection } from '../../integrations/nvidia/nvidiaStackAdapter.js';
 
 const gov = createPrincipal('wazir-gov', 61001);
 const orch = createPrincipal('wazir-orch', 61002);
@@ -345,5 +346,64 @@ describe('fail-closed governance and orchestration', () => {
     const grant = await pending;
     expect(verifyLeaseGrant(grant, gov.identity, orch.identity, req, grant.issuedAt)).toBe(false);
     expect(verifyLeaseGrant(grant, gov.identity, orch.identity, s.request(), grant.issuedAt)).toBe(true);
+  });
+
+  it('rejects caller policy-scope overrides, stage/tool mismatches, and unsigned/tampered ledger state', async () => {
+    const s = setup();
+    const scopeOverride = s.request('scope');
+    scopeOverride.action.projectRoot = '/etc';
+    await expect(s.kernel.grantLease(scopeOverride)).rejects.toThrow(/policy scope/);
+
+    const todoBypass = s.request('bypass');
+    todoBypass.action = { tool: 'todo_write', input: {}, executionId: 'bypass' };
+    await expect(s.kernel.grantLease(todoBypass)).rejects.toThrow(/not permitted for stage/);
+
+    const validReq = s.request('bound');
+    const grant = await s.kernel.grantLease(validReq);
+    expect(grant.accountId).toBe('local');
+    expect(grant.modelId).toBe('test');
+    expect(verifyLeaseGrant({ ...grant, modelId: 'opus' }, gov.identity, orch.identity, validReq, grant.issuedAt)).toBe(false);
+
+    // Tampering with persisted governance state in SQLite is detected immediately.
+    s.ledger.setMeta('v3:governance', JSON.stringify({ state: { keyId: gov.identity.keyId, ceilings: { tokens: 9999, requests: 9999, costUsd: 9999 }, allocated: { tokens: 0, requests: 0, costUsd: 0 } }, signature: 'forged' }));
+    await expect(s.kernel.grantLease(s.request('after-tamper'))).rejects.toThrow(/Tampered/);
+  });
+
+  it('requires authenticated wazir-orch caller proof when configured and accepts sharded Rekor logIndex', async () => {
+    const s = setup();
+    const strictKernel = new WazirGovernanceKernel({ ...s.options, requireCallerProof: true });
+    const req = s.request('strict');
+    const grant = await strictKernel.grantLease(req);
+    expect(() => strictKernel.consumeLease(grant, req)).toThrow(/caller proof/);
+    const strictOrch = new WazirOrchestratorProcess({ ...s.processOptions, governance: strictKernel });
+    await expect(strictOrch.dispatchStage(req, grant)).resolves.toBe('dispatched');
+
+    const bundle = logged(envelope());
+    const sharded: RekorOnlineBundle = {
+      ...bundle,
+      entry: {
+        ...bundle.entry,
+        logIndex: 100,
+        verification: {
+          ...bundle.entry.verification,
+          signedEntryTimestamp: sign('sha256', Buffer.from(v3CanonicalJson({
+            body: bundle.entry.body,
+            integratedTime: bundle.entry.integratedTime,
+            logID: bundle.entry.logID,
+            logIndex: 100,
+          })), logKeys.privateKey).toString('base64'),
+        },
+      },
+    };
+    const verifierClient = new RekorLogClient({ url: 'https://rekor.internal', logPublicKeyPem });
+    expect(verifierClient.verifyInclusion(sharded, ver.identity)).toBe(true);
+  });
+
+  it('enforces NVIDIA V3 stack adoption/rejection policy', () => {
+    expect(NVIDIA_STACK_POLICY).toContain('dynamo');
+    expect(validateNvidiaStackSelection('dynamo').allowed).toBe(true);
+    expect(validateNvidiaStackSelection('dcgm').allowed).toBe(true);
+    expect(validateNvidiaStackSelection('helix')).toEqual({ allowed: false, reason: expect.stringContaining('competing control plane') });
+    expect(validateNvidiaStackSelection('evaluator')).toEqual({ allowed: false, reason: expect.stringContaining('deprecated') });
   });
 });

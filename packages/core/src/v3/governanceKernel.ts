@@ -40,6 +40,8 @@ export interface LeaseGrant {
   stage: string;
   operation: LeaseOperation;
   actionHash: string;
+  accountId: string;
+  modelId: string;
   fencingToken: number;
   issuedAt: number;
   expiresAt: number;
@@ -48,12 +50,32 @@ export interface LeaseGrant {
   signature: string;
 }
 
+export interface StagePolicySpec {
+  operations: readonly LeaseOperation[];
+  allowedTools: readonly string[];
+}
+
+export const DEFAULT_STAGE_POLICIES: Record<string, StagePolicySpec> = {
+  plan: { operations: ['dispatch', 'checkpoint'], allowedTools: ['shell', 'read', 'search'] },
+  implement: { operations: ['dispatch', 'checkpoint'], allowedTools: ['shell', 'acp_harness', 'edit', 'write', 'read'] },
+  review: { operations: ['dispatch', 'checkpoint'], allowedTools: ['shell', 'read', 'search'] },
+  test: { operations: ['dispatch', 'checkpoint'], allowedTools: ['shell', 'read'] },
+  verified: { operations: ['checkpoint'], allowedTools: ['shell', 'verifier'] },
+  checkpoint: { operations: ['checkpoint'], allowedTools: ['shell', 'git'] },
+};
+
 export interface GovernanceKernelOptions {
   principal: WazirPrincipal;
   principals: readonly PrincipalIdentity[];
   policyEngine: Pick<PolicyEngine, 'authorize'>;
   budget: TokenBudgetManager;
   ceilings: GovernanceBudgetCeilings;
+  /** Kernel-owned project root passed to PolicyEngine; caller-supplied projectRoot is rejected. */
+  projectRoot?: string;
+  /** Optional custom trusted stage-to-tool matrix. */
+  stagePolicies?: Record<string, StagePolicySpec>;
+  /** When true, consumeLease requires a valid wazir-orch caller signature. */
+  requireCallerProof?: boolean;
   /** Explicit in-process test harness only. Production defaults to OS identity enforcement. */
   enforceOsUser?: boolean;
 }
@@ -61,9 +83,14 @@ export interface GovernanceKernelOptions {
 const STATE_KEY = 'v3:governance';
 const leaseKey = (id: string) => `v3:lease:${id}`;
 interface GovernanceState { keyId: string; ceilings: GovernanceBudgetCeilings; allocated: GovernanceBudgetCeilings }
+interface SignedGovernanceState { state: GovernanceState; signature: string }
 interface StoredLease { grant: LeaseGrant; consumed: boolean; revoked: boolean }
+interface SignedStoredLease { lease: StoredLease; signature: string }
 const hashAction = (action: PolicyActionRequest) => createHash('sha256').update(v3CanonicalJson(action)).digest('hex');
 const leaseBytes = (body: Omit<LeaseGrant, 'signature'>) => Buffer.from(`WazirLeaseGrant/v3\n${v3CanonicalJson(body)}`);
+const stateBytes = (state: GovernanceState) => Buffer.from(`WazirGovernanceState/v3\n${v3CanonicalJson(state)}`);
+const storedLeaseBytes = (lease: StoredLease) => Buffer.from(`WazirStoredLease/v3\n${v3CanonicalJson(lease)}`);
+const consumeBytes = (grant: LeaseGrant) => Buffer.from(`WazirConsumeLease/v3\n${grant.leaseId}\n${grant.executionId}\n${grant.fencingToken}`);
 
 function assertCeilings(value: GovernanceBudgetCeilings): void {
   if (!value || !Number.isSafeInteger(value.tokens) || value.tokens < 0 ||
@@ -77,6 +104,9 @@ function assertContext(context: LeaseContext): void {
       !['dispatch', 'checkpoint'].includes(context.operation) || !context.action || typeof context.action.tool !== 'string' ||
       !context.action.tool || !context.action.input || typeof context.action.input !== 'object' || Array.isArray(context.action.input) ||
       context.action.executionId !== context.executionId) throw new Error('Invalid lease context');
+  if ('projectRoot' in context.action || 'effectiveIsolation' in context.action || 'parentExecutionId' in context.action) {
+    throw new Error('Caller cannot supply kernel policy scope fields');
+  }
   v3CanonicalJson(context.action);
 }
 
@@ -87,10 +117,16 @@ export function verifyLeaseGrant(grant: LeaseGrant, governor: PrincipalIdentity,
     assertContext(context);
     assertCeilings(grant.budget);
     const { signature, ...body } = grant;
+    const budgetContext = 'budget' in context && context.budget && typeof context.budget === 'object'
+      ? (context.budget as { accountId?: unknown; modelId?: unknown })
+      : undefined;
     return governor.principalId === 'wazir-gov' && orchestrator.principalId === 'wazir-orch' &&
       grant.version === 3 && grant.issuer === 'wazir-gov' && grant.subject === 'wazir-orch' &&
       grant.keyId === governor.keyId && grant.subjectKeyId === orchestrator.keyId &&
       typeof grant.leaseId === 'string' && !!grant.leaseId && typeof grant.requestId === 'string' && !!grant.requestId &&
+      typeof grant.accountId === 'string' && !!grant.accountId && typeof grant.modelId === 'string' && !!grant.modelId &&
+      (!budgetContext?.accountId || grant.accountId === budgetContext.accountId) &&
+      (!budgetContext?.modelId || grant.modelId === budgetContext.modelId) &&
       Number.isSafeInteger(grant.fencingToken) && grant.fencingToken > 0 &&
       Number.isSafeInteger(now) && Number.isSafeInteger(grant.issuedAt) && Number.isSafeInteger(grant.expiresAt) &&
       grant.issuedAt <= now && grant.expiresAt > now && grant.expiresAt > grant.issuedAt &&
@@ -114,6 +150,9 @@ export class WazirGovernanceKernel {
   #budget: TokenBudgetManager;
   #ledger: ResourceLedger;
   #ceilings: GovernanceBudgetCeilings;
+  #projectRoot?: string;
+  #stagePolicies: Record<string, StagePolicySpec>;
+  #requireCallerProof: boolean;
 
   constructor(options: GovernanceKernelOptions) {
     assertPrincipalSeparation(options.principals);
@@ -130,18 +169,49 @@ export class WazirGovernanceKernel {
       { ...structuredClone(options.budget.policy), enforce: true });
     assertCeilings(options.ceilings);
     this.#ceilings = { ...options.ceilings };
+    this.#projectRoot = options.projectRoot;
+    this.#stagePolicies = options.stagePolicies ?? DEFAULT_STAGE_POLICIES;
+    this.#requireCallerProof = options.requireCallerProof ?? false;
     this.#ledger.transaction(() => {
       const stored = this.#ledger.getMeta(STATE_KEY);
       if (stored) {
-        const state = JSON.parse(stored) as GovernanceState;
+        const state = this.readSignedState(stored);
         if (state.keyId !== this.identity.keyId || v3CanonicalJson(state.ceilings) !== v3CanonicalJson(this.#ceilings)) {
           throw new Error('Existing governance ledger has different key or hard ceilings');
         }
       } else {
-        this.#ledger.setMeta(STATE_KEY, v3CanonicalJson({ keyId: this.identity.keyId, ceilings: this.#ceilings,
-          allocated: { tokens: 0, requests: 0, costUsd: 0 } }));
+        this.writeSignedState({ keyId: this.identity.keyId, ceilings: this.#ceilings,
+          allocated: { tokens: 0, requests: 0, costUsd: 0 } });
       }
     });
+  }
+
+  private readSignedState(raw: string): GovernanceState {
+    const parsed = JSON.parse(raw) as SignedGovernanceState;
+    if (!parsed?.state || typeof parsed.signature !== 'string' ||
+        !verifyPrincipalSignature(this.identity, stateBytes(parsed.state), parsed.signature)) {
+      throw new Error('Tampered or unsigned governance ledger state');
+    }
+    return parsed.state;
+  }
+
+  private writeSignedState(state: GovernanceState): void {
+    const signed: SignedGovernanceState = { state, signature: this.#principal.sign(stateBytes(state)) };
+    this.#ledger.setMeta(STATE_KEY, v3CanonicalJson(signed));
+  }
+
+  private readSignedLease(raw: string): StoredLease {
+    const parsed = JSON.parse(raw) as SignedStoredLease;
+    if (!parsed?.lease || typeof parsed.signature !== 'string' ||
+        !verifyPrincipalSignature(this.identity, storedLeaseBytes(parsed.lease), parsed.signature)) {
+      throw new Error('Tampered or unsigned governance lease record');
+    }
+    return parsed.lease;
+  }
+
+  private writeSignedLease(executionId: string, lease: StoredLease): void {
+    const signed: SignedStoredLease = { lease, signature: this.#principal.sign(storedLeaseBytes(lease)) };
+    this.#ledger.setMeta(leaseKey(executionId), v3CanonicalJson(signed));
   }
 
   async grantLease(request: LeaseRequest): Promise<LeaseGrant> {
@@ -166,7 +236,18 @@ export class WazirGovernanceKernel {
     }
     const allocation = { tokens: input + output, requests, costUsd: costUsd(pricing, input, output) };
     assertCeilings(allocation);
-    const decision = await this.#policy.authorize(structuredClone(req.action));
+    const stagePolicy = this.#stagePolicies[req.stage];
+    if (!stagePolicy || !stagePolicy.operations.includes(req.operation) || !stagePolicy.allowedTools.includes(req.action.tool)) {
+      this.#ledger.appendEvent('v3_lease_denied', {}, { executionId: req.executionId, rule: 'v3_stage_tool_binding' });
+      throw new Error(`Governance policy denied lease: tool "${req.action.tool}" not permitted for stage "${req.stage}" (${req.operation})`);
+    }
+    const policyRequest: PolicyActionRequest = {
+      tool: req.action.tool,
+      input: structuredClone(req.action.input),
+      executionId: req.executionId,
+      ...(this.#projectRoot ? { projectRoot: this.#projectRoot } : {}),
+    };
+    const decision = await this.#policy.authorize(policyRequest);
     if (decision.decision !== 'allow') {
       this.#ledger.appendEvent('v3_lease_denied', {}, { executionId: req.executionId, decision });
       throw new Error(`Governance policy denied lease: ${decision.rule}`);
@@ -176,7 +257,7 @@ export class WazirGovernanceKernel {
     if (admitted.outcome !== 'admitted') throw new Error(`Governance budget denied lease: ${admitted.reasons.join('; ')}`);
     try {
       return this.#ledger.transaction(() => {
-        const state = JSON.parse(this.#ledger.getMeta(STATE_KEY)!) as GovernanceState;
+        const state = this.readSignedState(this.#ledger.getMeta(STATE_KEY)!);
         assertCeilings(state.allocated);
         const allocated = { tokens: state.allocated.tokens + allocation.tokens,
           requests: state.allocated.requests + allocation.requests, costUsd: state.allocated.costUsd + allocation.costUsd };
@@ -185,16 +266,17 @@ export class WazirGovernanceKernel {
           throw new Error('Hard budget ceiling exceeded');
         }
         const previous = this.#ledger.getMeta(leaseKey(req.executionId));
-        const epoch = previous ? (JSON.parse(previous) as StoredLease).grant.fencingToken + 1 : 1;
+        const epoch = previous ? this.readSignedLease(previous).grant.fencingToken + 1 : 1;
         const now = this.#ledger.now();
         if (!Number.isSafeInteger(epoch) || !Number.isSafeInteger(now) || !Number.isSafeInteger(now + req.ttlMs)) throw new Error('Invalid lease clock or epoch');
         const body: Omit<LeaseGrant, 'signature'> = { version: 3, issuer: 'wazir-gov', subject: 'wazir-orch',
           keyId: this.identity.keyId, subjectKeyId: this.#orchestrator.keyId, leaseId: randomUUID(),
           executionId: req.executionId, stage: req.stage, operation: req.operation, actionHash: hashAction(req.action),
+          accountId: req.budget.accountId, modelId: req.budget.modelId,
           fencingToken: epoch, issuedAt: now, expiresAt: now + req.ttlMs, requestId, budget: allocation };
         const grant: LeaseGrant = { ...body, signature: this.#principal.sign(leaseBytes(body)) };
-        this.#ledger.setMeta(STATE_KEY, v3CanonicalJson({ ...state, allocated }));
-        this.#ledger.setMeta(leaseKey(req.executionId), v3CanonicalJson({ grant, consumed: false, revoked: false }));
+        this.writeSignedState({ ...state, allocated });
+        this.writeSignedLease(req.executionId, { grant, consumed: false, revoked: false });
         this.#ledger.appendEvent('v3_lease_granted', { requestId }, { grant });
         return grant;
       });
@@ -205,12 +287,21 @@ export class WazirGovernanceKernel {
   }
 
   /** Verify current fencing state and atomically consume a grant before any side effect. */
-  consumeLease(grant: LeaseGrant, context: LeaseContext): true {
+  consumeLease(grant: LeaseGrant, context: LeaseContext, callerProof?: { principalId: 'wazir-orch'; keyId: string; signature: string }): true {
+    if (this.#requireCallerProof && !callerProof) {
+      throw new Error('Authenticated wazir-orch caller proof is required');
+    }
+    if (callerProof) {
+      if (callerProof.principalId !== 'wazir-orch' || callerProof.keyId !== this.#orchestrator.keyId ||
+          !verifyPrincipalSignature(this.#orchestrator, consumeBytes(grant), callerProof.signature)) {
+        throw new Error('Invalid wazir-orch caller proof');
+      }
+    }
     return this.#ledger.transaction(() => {
       if (!verifyLeaseGrant(grant, this.identity, this.#orchestrator, context, this.#ledger.now())) throw new Error('Invalid or expired governance lease');
       const raw = this.#ledger.getMeta(leaseKey(context.executionId));
       if (!raw) throw new Error('Missing governance lease');
-      const stored = JSON.parse(raw) as StoredLease;
+      const stored = this.readSignedLease(raw);
       const current = stored.grant;
       const fenced = verifyLeaseFencing({ executionId: current.executionId, leaseId: current.leaseId,
         workerId: current.subject, epoch: current.fencingToken, released: stored.revoked || stored.consumed,
@@ -219,7 +310,7 @@ export class WazirGovernanceKernel {
       const reservation = this.#ledger.getReservation(grant.requestId);
       if (!fenced.allowed || v3CanonicalJson(current) !== v3CanonicalJson(grant) ||
           reservation?.status !== 'active' || reservation.leaseExpiresAt <= this.#ledger.now()) throw new Error('Lease fenced, consumed, or budget reservation inactive');
-      this.#ledger.setMeta(leaseKey(context.executionId), v3CanonicalJson({ ...stored, consumed: true }));
+      this.writeSignedLease(context.executionId, { ...stored, consumed: true });
       this.#ledger.appendEvent('v3_lease_consumed', { requestId: grant.requestId }, { leaseId: grant.leaseId, operation: grant.operation });
       return true as const;
     });
@@ -229,8 +320,8 @@ export class WazirGovernanceKernel {
     this.#ledger.transaction(() => {
       const raw = this.#ledger.getMeta(leaseKey(executionId));
       if (!raw) return;
-      const stored = JSON.parse(raw) as StoredLease;
-      this.#ledger.setMeta(leaseKey(executionId), v3CanonicalJson({ ...stored, revoked: true }));
+      const stored = this.readSignedLease(raw);
+      this.writeSignedLease(executionId, { ...stored, revoked: true });
       this.#ledger.appendEvent('v3_lease_revoked', { requestId: stored.grant.requestId }, { executionId });
     });
   }

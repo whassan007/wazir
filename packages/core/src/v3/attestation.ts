@@ -230,7 +230,9 @@ export class RekorLogClient {
       if (parsed.kind !== 'dsse' || parsed.apiVersion !== '0.0.1' ||
           parsed.spec.envelopeHash.algorithm !== 'sha256' || parsed.spec.envelopeHash.value !== sha256(bundle.envelopeJson).toString('hex') ||
           parsed.spec.payloadHash.algorithm !== 'sha256' || parsed.spec.payloadHash.value !== sha256(decodeBase64(bundle.envelope.payload)).toString('hex')) return false;
-      if (!Number.isSafeInteger(entry.integratedTime) || entry.integratedTime < 0 || entry.logIndex !== proof.logIndex ||
+      if (!Number.isSafeInteger(entry.integratedTime) || entry.integratedTime < 0 ||
+          !Number.isSafeInteger(entry.logIndex) || entry.logIndex < 0 ||
+          !Number.isSafeInteger(proof.logIndex) || proof.logIndex < 0 || proof.logIndex > entry.logIndex ||
           entry.logID !== sha256(this.#logKey.export({ type: 'spki', format: 'der' })).toString('hex')) return false;
       const setPayload = Buffer.from(v3CanonicalJson({ body: entry.body, integratedTime: entry.integratedTime, logID: entry.logID, logIndex: entry.logIndex }));
       return verifyLogSignature(this.#logKey, setPayload, decodeBase64(entry.verification.signedEntryTimestamp)) &&

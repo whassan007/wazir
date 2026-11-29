@@ -1,0 +1,267 @@
+import { realpathSync } from 'node:fs';
+import path from 'node:path';
+import { verifyLeaseGrant, type LeaseContext, type LeaseGrant } from './governanceKernel.js';
+import type { GovernanceLeasePort } from './orchestratorProcess.js';
+import type { PrincipalIdentity } from './principals.js';
+
+export const PINNED_DEEPSEEK_HARNESS_DESCRIPTOR = Object.freeze({
+  name: 'deepseek-harness',
+  license: 'MIT',
+  channel: 'developer-preview',
+  protocol: 'acp',
+  trusted: false,
+} as const);
+
+export interface AcpRawEvent {
+  type: string;
+  payload?: Record<string, unknown>;
+  path?: string;
+  filePath?: string;
+  targetPath?: string;
+  cwd?: string;
+}
+
+export interface AcpSanitizedEvent {
+  type: string;
+  trusted: false;
+  source: 'acp-untrusted-harness';
+  harness: typeof PINNED_DEEPSEEK_HARNESS_DESCRIPTOR;
+  sessionId: string;
+  executionId: string;
+  payload: Record<string, unknown>;
+}
+
+export interface AcpSessionStartInput {
+  executionId: string;
+  worktreeRoot: string;
+  prompt: string;
+  env: Record<string, string>;
+}
+
+export interface AcpSessionHandle {
+  sessionId: string;
+  sendPrompt(prompt: string, onEvent: (event: AcpRawEvent) => void): Promise<void>;
+  close?(): Promise<void>;
+}
+
+export interface AcpTransport {
+  startSession(input: AcpSessionStartInput): Promise<AcpSessionHandle>;
+}
+
+export interface AcpHarnessDriverOptions {
+  worktreeRoot: string;
+  governor: PrincipalIdentity;
+  orchestrator: PrincipalIdentity;
+  governance?: GovernanceLeasePort;
+  transport: AcpTransport;
+  clock?: () => number;
+  redactStrings?: readonly string[];
+}
+
+export interface AcpPromptRequest {
+  context: LeaseContext;
+  grant: LeaseGrant;
+  prompt: string;
+  targetPath?: string;
+  onEvent?: (event: AcpSanitizedEvent) => void;
+}
+
+export interface AcpPromptResult {
+  sessionId: string;
+  trusted: false;
+  harness: typeof PINNED_DEEPSEEK_HARNESS_DESCRIPTOR;
+  events: AcpSanitizedEvent[];
+}
+
+const PRIVATE_KEY_PEM_REGEX = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+const PUBLIC_KEY_PEM_REGEX = /-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----/g;
+const SENSITIVE_KEY_NAME = /^(privateKey|publicKeyPem|keyId|subjectKeyId|signingKey|verifierKey|kernelKey|wazir.*key)$/i;
+
+/**
+ * Resolves `targetPath` within `worktreeRoot`, rejecting `..` traversal,
+ * null bytes, outside-root absolute paths, and symlink escapes.
+ */
+export function resolveContainedWorktreePath(worktreeRoot: string, targetPath: string): string {
+  if (typeof worktreeRoot !== 'string' || !worktreeRoot.trim()) {
+    throw new Error('Worktree root is required');
+  }
+  if (typeof targetPath !== 'string' || !targetPath.trim() || targetPath.includes('\0')) {
+    throw new Error('Invalid worktree target path');
+  }
+
+  const normalizedSegments = targetPath.split(/[\\/]+/);
+  if (normalizedSegments.includes('..')) {
+    throw new Error(`Worktree boundary escape rejected: ${targetPath}`);
+  }
+
+  const resolvedRoot = path.resolve(worktreeRoot);
+  const realRoot = safeRealpath(resolvedRoot);
+  const candidate = path.isAbsolute(targetPath)
+    ? path.resolve(targetPath)
+    : path.resolve(realRoot, targetPath);
+
+  assertWithinRoot(realRoot, candidate, targetPath);
+
+  const realCandidate = safeRealpath(candidate);
+  assertWithinRoot(realRoot, realCandidate, targetPath);
+
+  return realCandidate;
+}
+
+function safeRealpath(target: string): string {
+  try {
+    return realpathSync(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
+function assertWithinRoot(root: string, candidate: string, originalTarget: string): void {
+  const rel = path.relative(root, candidate);
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new Error(`Worktree boundary escape rejected: ${originalTarget}`);
+  }
+}
+
+function sanitizeValue(value: unknown, redactStrings: readonly string[]): unknown {
+  if (typeof value === 'string') {
+    let out = value
+      .replace(PRIVATE_KEY_PEM_REGEX, '[REDACTED_PRIVATE_KEY]')
+      .replace(PUBLIC_KEY_PEM_REGEX, '[REDACTED_PUBLIC_KEY]');
+    for (const secret of redactStrings) {
+      if (secret && out.includes(secret)) {
+        out = out.split(secret).join('[REDACTED]');
+      }
+    }
+    return out;
+  }
+  if (Array.isArray(value)) {
+    return value.map(item => sanitizeValue(item, redactStrings));
+  }
+  if (value && typeof value === 'object') {
+    const record: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_KEY_NAME.test(key)) {
+        record[key] = '[REDACTED]';
+      } else {
+        record[key] = sanitizeValue(val, redactStrings);
+      }
+    }
+    return record;
+  }
+  return value;
+}
+
+function buildUntrustedHarnessEnv(worktreeRoot: string): Record<string, string> {
+  return {
+    WAZIR_UNTRUSTED_HARNESS: '1',
+    WAZIR_HARNESS_NAME: PINNED_DEEPSEEK_HARNESS_DESCRIPTOR.name,
+    WAZIR_WORKTREE_ROOT: worktreeRoot,
+  };
+}
+
+/**
+ * Pinned DeepSeek Harness (MIT, developer preview) ACP untrusted runtime driver.
+ * Requires a valid wazir-gov LeaseGrant, enforces worktree boundary containment,
+ * treats all harness output as untrusted, and strips/never exposes kernel or verifier keys.
+ */
+export class AcpHarnessDriver {
+  readonly descriptor = PINNED_DEEPSEEK_HARNESS_DESCRIPTOR;
+  readonly worktreeRoot: string;
+  #governor: PrincipalIdentity;
+  #orchestrator: PrincipalIdentity;
+  #options: AcpHarnessDriverOptions;
+
+  constructor(options: AcpHarnessDriverOptions) {
+    if (!options.governor || options.governor.principalId !== 'wazir-gov') {
+      throw new Error('ACP driver requires wazir-gov governor identity');
+    }
+    if (!options.orchestrator || options.orchestrator.principalId !== 'wazir-orch') {
+      throw new Error('ACP driver requires wazir-orch orchestrator identity');
+    }
+    this.worktreeRoot = safeRealpath(path.resolve(options.worktreeRoot));
+    this.#governor = Object.freeze({ ...options.governor });
+    this.#orchestrator = Object.freeze({ ...options.orchestrator });
+    this.#options = { ...options };
+  }
+
+  async runPrompt(request: AcpPromptRequest): Promise<AcpPromptResult> {
+    const context = structuredClone(request.context);
+    const grant = structuredClone(request.grant);
+    const now = (this.#options.clock ?? Date.now)();
+
+    if (context.operation !== 'dispatch') {
+      throw new Error('ACP harness driver requires a dispatch LeaseGrant');
+    }
+    if (!verifyLeaseGrant(grant, this.#governor, this.#orchestrator, context, now)) {
+      throw new Error('Missing, tampered, or expired wazir-gov LeaseGrant');
+    }
+    if (request.targetPath !== undefined) {
+      resolveContainedWorktreePath(this.worktreeRoot, request.targetPath);
+    }
+    if (this.#options.governance) {
+      const consumed = await this.#options.governance.consumeLease(
+        structuredClone(grant),
+        structuredClone(context),
+      );
+      if (consumed !== true) {
+        throw new Error('Governance denied lease consumption for ACP session');
+      }
+    }
+
+    const redactStrings = [
+      this.#governor.keyId,
+      this.#governor.publicKeyPem,
+      this.#orchestrator.keyId,
+      this.#orchestrator.publicKeyPem,
+      ...(this.#options.redactStrings ?? []),
+    ];
+
+    const session = await this.#options.transport.startSession({
+      executionId: context.executionId,
+      worktreeRoot: this.worktreeRoot,
+      prompt: request.prompt,
+      env: buildUntrustedHarnessEnv(this.worktreeRoot),
+    });
+
+    const events: AcpSanitizedEvent[] = [];
+    try {
+      await session.sendPrompt(request.prompt, (rawEvent: AcpRawEvent) => {
+        for (const pathCandidate of [
+          rawEvent.path,
+          rawEvent.filePath,
+          rawEvent.targetPath,
+          rawEvent.cwd,
+          typeof rawEvent.payload?.path === 'string' ? rawEvent.payload.path : undefined,
+          typeof rawEvent.payload?.filePath === 'string' ? rawEvent.payload.filePath : undefined,
+        ]) {
+          if (typeof pathCandidate === 'string') {
+            resolveContainedWorktreePath(this.worktreeRoot, pathCandidate);
+          }
+        }
+
+        const sanitizedPayload = sanitizeValue(rawEvent.payload ?? {}, redactStrings) as Record<string, unknown>;
+        const sanitizedEvent: AcpSanitizedEvent = {
+          type: rawEvent.type,
+          trusted: false,
+          source: 'acp-untrusted-harness',
+          harness: PINNED_DEEPSEEK_HARNESS_DESCRIPTOR,
+          sessionId: session.sessionId,
+          executionId: context.executionId,
+          payload: sanitizedPayload,
+        };
+        events.push(sanitizedEvent);
+        request.onEvent?.(sanitizedEvent);
+      });
+    } finally {
+      await session.close?.();
+    }
+
+    return {
+      sessionId: session.sessionId,
+      trusted: false,
+      harness: PINNED_DEEPSEEK_HARNESS_DESCRIPTOR,
+      events,
+    };
+  }
+}

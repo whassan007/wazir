@@ -1,0 +1,463 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import {
+  createVerifierStatement,
+  RekorLogClient,
+  signVerifierStatement,
+  verifyVerifierStatement,
+  type DSSEEnvelope,
+  type InTotoStatementV1,
+  type RekorBundle,
+} from './attestation.js';
+import {
+  assertPrincipalSeparation,
+  v3CanonicalJson,
+  type PrincipalIdentity,
+  type WazirPrincipal,
+} from './principals.js';
+
+const execFileAsync = promisify(execFile);
+
+export const VERIFIER_VERDICTS = ['failed', 'warn', 'passed'] as const;
+export type VerifierVerdict = typeof VERIFIER_VERDICTS[number];
+
+const VERDICT_RANK: Record<VerifierVerdict, number> = {
+  failed: 0,
+  warn: 1,
+  passed: 2,
+};
+
+export const WAZIR_V3_RUBRIC_VERSION = 'v3.0';
+
+export interface SandboxCheckCommand {
+  name: string;
+  command: string;
+  args?: readonly string[];
+  timeoutMs?: number;
+}
+
+export interface SandboxCheckResult {
+  name: string;
+  passed: boolean;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  sandboxDir: string;
+}
+
+export type SandboxCommandRunner = (
+  check: SandboxCheckCommand,
+  context: { sandboxDir: string; env: Record<string, string> },
+) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
+
+export interface SWEBenchTestCase {
+  name: string;
+  passed: boolean;
+}
+
+export interface SWEBenchInput {
+  FAIL_TO_PASS: readonly SWEBenchTestCase[];
+  PASS_TO_PASS: readonly SWEBenchTestCase[];
+}
+
+export interface SWEBenchGradeResult {
+  passed: boolean;
+  failToPassPassed: boolean;
+  passToPassPassed: boolean;
+  failedTests: string[];
+  regressedTests: string[];
+}
+
+export interface RegoRubricInput {
+  deterministic_passed: boolean;
+  swebench_passed: boolean;
+  harness_sandboxed: boolean;
+  rubric_version: string;
+  blocking_violations: readonly string[];
+}
+
+export interface RegoRubricResult {
+  allow: boolean;
+  denyReasons: string[];
+  verdict: VerifierVerdict;
+}
+
+export interface OpaWasmEvaluator {
+  evaluate(input: RegoRubricInput): RegoRubricResult | Promise<RegoRubricResult>;
+}
+
+export interface VerifierProcessOptions {
+  principal: WazirPrincipal;
+  principals: readonly PrincipalIdentity[];
+  rekorClient?: RekorLogClient;
+  opaEvaluator?: OpaWasmEvaluator;
+  rubricPath?: string;
+  sandboxRunner?: SandboxCommandRunner;
+  sandboxBaseDir?: string;
+  /** Explicit in-process test harness only. Production defaults to OS identity enforcement. */
+  enforceOsUser?: boolean;
+}
+
+export interface VerificationRequest {
+  commitSHA: string;
+  rubricVersion: string;
+  workspaceDir?: string;
+  checks: readonly SandboxCheckCommand[];
+  swebench: SWEBenchInput;
+  harnessSandboxed: boolean;
+  blockingViolations?: readonly string[];
+  llmJudgeVerdict?: VerifierVerdict;
+  /** Untrusted harness output: accepted only to prove the verifier ignores it. */
+  harnessReported?: {
+    passed?: boolean;
+    verdict?: VerifierVerdict;
+  };
+  rekorClient?: RekorLogClient;
+  subjectName?: string;
+}
+
+export interface VerificationOutcome {
+  commitSHA: string;
+  rubricVersion: string;
+  deterministicVerdict: VerifierVerdict;
+  regoVerdict: VerifierVerdict;
+  llmJudgeVerdict: VerifierVerdict;
+  finalVerdict: VerifierVerdict;
+  sandboxChecks: SandboxCheckResult[];
+  swebench: SWEBenchGradeResult;
+  rego: RegoRubricResult;
+  statement: InTotoStatementV1;
+  envelope: DSSEEnvelope;
+  rekorBundle: RekorBundle;
+}
+
+export interface ReleaseGateOptions {
+  commitSHA: string;
+  rubricVersion: string;
+  verifierPublicKey: PrincipalIdentity;
+  rekorClient: Pick<RekorLogClient, 'verifyInclusion'>;
+}
+
+export interface ReleaseGateResult {
+  allowed: boolean;
+  reasons: string[];
+  statement?: InTotoStatementV1;
+}
+
+function assertVerdict(verdict: VerifierVerdict): void {
+  if (!VERDICT_RANK.hasOwnProperty(verdict)) {
+    throw new Error(`Invalid verifier verdict: ${String(verdict)}`);
+  }
+}
+
+/**
+ * Monotone-down LLM judge combination:
+ * finalVerdict = min(deterministicVerdict, regoVerdict, llmJudgeVerdict)
+ * where failed < warn < passed. The LLM judge can never elevate a failed check.
+ */
+export function applyMonotoneDownJudge(
+  deterministicVerdict: VerifierVerdict,
+  regoVerdict: VerifierVerdict,
+  llmJudgeVerdict: VerifierVerdict,
+): VerifierVerdict {
+  assertVerdict(deterministicVerdict);
+  assertVerdict(regoVerdict);
+  assertVerdict(llmJudgeVerdict);
+
+  const candidates: VerifierVerdict[] = [deterministicVerdict, regoVerdict, llmJudgeVerdict];
+  let lowest = candidates[0];
+  for (const candidate of candidates) {
+    if (VERDICT_RANK[candidate] < VERDICT_RANK[lowest]) {
+      lowest = candidate;
+    }
+  }
+  return lowest;
+}
+
+/**
+ * SWE-bench grading rule: requires all FAIL_TO_PASS tests to pass
+ * AND all PASS_TO_PASS tests to pass (zero regressions).
+ */
+export function evaluateSWEBenchGrade(input: SWEBenchInput): SWEBenchGradeResult {
+  if (!input || !Array.isArray(input.FAIL_TO_PASS) || !Array.isArray(input.PASS_TO_PASS)) {
+    throw new Error('SWE-bench grading requires FAIL_TO_PASS and PASS_TO_PASS arrays');
+  }
+  const failedTests = input.FAIL_TO_PASS.filter(t => !t.passed).map(t => t.name);
+  const regressedTests = input.PASS_TO_PASS.filter(t => !t.passed).map(t => t.name);
+  const failToPassPassed = input.FAIL_TO_PASS.length > 0 && failedTests.length === 0;
+  const passToPassPassed = regressedTests.length === 0;
+  return {
+    passed: failToPassPassed && passToPassPassed,
+    failToPassPassed,
+    passToPassPassed,
+    failedTests,
+    regressedTests,
+  };
+}
+
+/**
+ * Deterministic evaluation matching `packages/policies/rego/wazir-v3-rubric.rego`,
+ * or delegating to an injected OPA WASM evaluator when provided.
+ */
+export async function evaluateRegoRubric(
+  input: RegoRubricInput,
+  options: { opaEvaluator?: OpaWasmEvaluator; rubricPath?: string } = {},
+): Promise<RegoRubricResult> {
+  if (options.opaEvaluator) {
+    const result = await options.opaEvaluator.evaluate(structuredClone(input));
+    assertVerdict(result.verdict);
+    return {
+      allow: result.allow === true,
+      denyReasons: [...result.denyReasons],
+      verdict: result.allow ? result.verdict : 'failed',
+    };
+  }
+
+  if (options.rubricPath && !existsSync(options.rubricPath)) {
+    throw new Error(`Missing Rego rubric file: ${options.rubricPath}`);
+  }
+
+  const denyReasons: string[] = [];
+  if (input.deterministic_passed !== true) denyReasons.push('deterministic test failed');
+  if (input.swebench_passed !== true) denyReasons.push('swebench test failed');
+  if (input.harness_sandboxed !== true) denyReasons.push('harness not sandboxed');
+  if (input.rubric_version !== WAZIR_V3_RUBRIC_VERSION) denyReasons.push('rubric version not v3.0');
+  if (!Array.isArray(input.blocking_violations) || input.blocking_violations.length !== 0) {
+    denyReasons.push('blocking violations present');
+  }
+
+  const allow = denyReasons.length === 0;
+  return {
+    allow,
+    denyReasons,
+    verdict: allow ? 'passed' : 'failed',
+  };
+}
+
+const SENSITIVE_ENV_PATTERN = /(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|WAZIR_PRIVATE)/i;
+
+function sanitizedSandboxEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (typeof value === 'string' && !SENSITIVE_ENV_PATTERN.test(key)) {
+      env[key] = value;
+    }
+  }
+  env.WAZIR_VERIFIER_SANDBOX = '1';
+  return env;
+}
+
+const defaultSandboxRunner: SandboxCommandRunner = async (check, context) => {
+  try {
+    const { stdout, stderr } = await execFileAsync(check.command, [...(check.args ?? [])], {
+      cwd: context.sandboxDir,
+      env: context.env,
+      timeout: check.timeoutMs ?? 60_000,
+      maxBuffer: 1024 * 1024 * 4,
+    });
+    return { exitCode: 0, stdout, stderr };
+  } catch (error: unknown) {
+    const err = error as { code?: number | string; stdout?: string; stderr?: string; message?: string };
+    const exitCode = typeof err.code === 'number' && err.code !== 0 ? err.code : 1;
+    return {
+      exitCode,
+      stdout: err.stdout ?? '',
+      stderr: err.stderr ?? err.message ?? 'Sandbox command failed',
+    };
+  }
+};
+
+function buildSubjectDigest(commitSHA: string): Record<string, string> {
+  const normalized = commitSHA.trim();
+  if (/^[a-fA-F0-9]{64}$/.test(normalized)) {
+    return { sha256: normalized.toLowerCase() };
+  }
+  if (/^(?:[a-fA-F0-9]{2})+$/.test(normalized)) {
+    return {
+      gitCommit: normalized.toLowerCase(),
+      sha256: createHash('sha256').update(normalized.toLowerCase()).digest('hex'),
+    };
+  }
+  return {
+    sha256: createHash('sha256').update(normalized).digest('hex'),
+  };
+}
+
+/**
+ * Isolated verifier process running as principal `wazir-ver`.
+ * Re-runs checks in an isolated sandbox, evaluates Rego + SWE-bench + monotone-down LLM judge,
+ * signs a DSSE/in-toto v1 attestation, and submits to Rekor.
+ */
+export class WazirVerifierProcess {
+  readonly identity: PrincipalIdentity;
+  #principal: WazirPrincipal;
+  #options: VerifierProcessOptions;
+
+  constructor(options: VerifierProcessOptions) {
+    assertPrincipalSeparation(options.principals);
+    this.#principal = options.principal;
+    this.identity = options.principal.identity;
+    if (
+      this.identity.principalId !== 'wazir-ver' ||
+      !options.principals.some(p => v3CanonicalJson(p) === v3CanonicalJson(this.identity))
+    ) {
+      throw new Error('Verifier process requires wazir-ver');
+    }
+    if (options.enforceOsUser !== false) {
+      options.principal.assertCurrentProcess();
+    }
+    this.#options = { ...options };
+  }
+
+  async verifyAndAttest(request: VerificationRequest): Promise<VerificationOutcome> {
+    if (!request.commitSHA || typeof request.commitSHA !== 'string') {
+      throw new Error('Verification requires commitSHA');
+    }
+    if (!request.rubricVersion || typeof request.rubricVersion !== 'string') {
+      throw new Error('Verification requires rubricVersion');
+    }
+    if (!Array.isArray(request.checks) || request.checks.length === 0) {
+      throw new Error('Verification requires at least one deterministic check');
+    }
+    const rekorClient = request.rekorClient ?? this.#options.rekorClient;
+    if (!rekorClient) {
+      throw new Error('Verification requires a RekorLogClient');
+    }
+
+    const sandboxBase = this.#options.sandboxBaseDir ?? os.tmpdir();
+    const sandboxDir = await mkdtemp(path.join(sandboxBase, 'wazir-ver-sandbox-'));
+    const runner = this.#options.sandboxRunner ?? defaultSandboxRunner;
+    const env = sanitizedSandboxEnv();
+
+    let sandboxChecks: SandboxCheckResult[] = [];
+    try {
+      if (request.workspaceDir) {
+        await cp(request.workspaceDir, sandboxDir, { recursive: true });
+      }
+      for (const check of request.checks) {
+        const res = await runner(check, { sandboxDir, env });
+        sandboxChecks.push({
+          name: check.name,
+          passed: res.exitCode === 0,
+          exitCode: res.exitCode,
+          stdout: res.stdout,
+          stderr: res.stderr,
+          sandboxDir,
+        });
+      }
+    } finally {
+      await rm(sandboxDir, { recursive: true, force: true });
+    }
+
+    const deterministicPassed = sandboxChecks.length > 0 && sandboxChecks.every(c => c.passed);
+    const deterministicVerdict: VerifierVerdict = deterministicPassed ? 'passed' : 'failed';
+
+    const swebench = evaluateSWEBenchGrade(request.swebench);
+
+    const rego = await evaluateRegoRubric(
+      {
+        deterministic_passed: deterministicPassed,
+        swebench_passed: swebench.passed,
+        harness_sandboxed: request.harnessSandboxed === true,
+        rubric_version: request.rubricVersion,
+        blocking_violations: request.blockingViolations ?? [],
+      },
+      {
+        opaEvaluator: this.#options.opaEvaluator,
+        rubricPath: this.#options.rubricPath,
+      },
+    );
+    const regoVerdict = rego.verdict;
+
+    const llmJudgeVerdict: VerifierVerdict = request.llmJudgeVerdict ?? 'passed';
+    const finalVerdict = applyMonotoneDownJudge(deterministicVerdict, regoVerdict, llmJudgeVerdict);
+
+    const statement = createVerifierStatement(
+      [{ name: request.subjectName ?? `commit:${request.commitSHA}`, digest: buildSubjectDigest(request.commitSHA) }],
+      {
+        commitSHA: request.commitSHA,
+        rubricVersion: request.rubricVersion,
+        verdict: finalVerdict.toUpperCase(),
+        finalVerdict,
+        deterministicVerdict,
+        regoVerdict,
+        llmJudgeVerdict,
+        swebench,
+        rego,
+        checks: sandboxChecks.map(c => ({ name: c.name, passed: c.passed, exitCode: c.exitCode })),
+      },
+    );
+
+    const envelope = signVerifierStatement(statement, this.#principal, {
+      enforceOsUser: this.#options.enforceOsUser,
+    });
+    const rekorBundle = await rekorClient.submit(envelope, this.identity);
+
+    return {
+      commitSHA: request.commitSHA,
+      rubricVersion: request.rubricVersion,
+      deterministicVerdict,
+      regoVerdict,
+      llmJudgeVerdict,
+      finalVerdict,
+      sandboxChecks,
+      swebench,
+      rego,
+      statement,
+      envelope,
+      rekorBundle,
+    };
+  }
+}
+
+/**
+ * Release gate: requires a valid `wazir-ver` DSSE `PASSED` attestation
+ * logged in Rekor matching `commitSHA` and `rubricVersion`.
+ */
+export function evaluateReleaseGate(
+  attestation: RekorBundle | undefined | null,
+  options: ReleaseGateOptions,
+): ReleaseGateResult {
+  const reasons: string[] = [];
+  if (!attestation || attestation.kind !== 'rekor') {
+    return { allowed: false, reasons: ['Attestation must be logged in Rekor (offline or missing bundles are rejected)'] };
+  }
+  if (!options.verifierPublicKey || options.verifierPublicKey.principalId !== 'wazir-ver') {
+    return { allowed: false, reasons: ['Verifier public key must belong to wazir-ver'] };
+  }
+  if (!options.rekorClient.verifyInclusion(attestation, options.verifierPublicKey)) {
+    return { allowed: false, reasons: ['Rekor inclusion proof or DSSE signature verification failed'] };
+  }
+
+  let statement: InTotoStatementV1;
+  try {
+    statement = verifyVerifierStatement(attestation.envelope, options.verifierPublicKey);
+  } catch (error: unknown) {
+    return {
+      allowed: false,
+      reasons: [error instanceof Error ? error.message : 'Invalid verifier DSSE statement'],
+    };
+  }
+
+  const predicate = statement.predicate;
+  if (predicate.commitSHA !== options.commitSHA) {
+    reasons.push(`Commit SHA mismatch: expected ${options.commitSHA}, got ${String(predicate.commitSHA)}`);
+  }
+  if (predicate.rubricVersion !== options.rubricVersion) {
+    reasons.push(`Rubric version mismatch: expected ${options.rubricVersion}, got ${String(predicate.rubricVersion)}`);
+  }
+  if (predicate.verdict !== 'PASSED' || predicate.finalVerdict !== 'passed') {
+    reasons.push(`Verifier verdict is not PASSED (got ${String(predicate.verdict)})`);
+  }
+
+  return {
+    allowed: reasons.length === 0,
+    reasons,
+    statement,
+  };
+}
