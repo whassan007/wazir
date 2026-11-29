@@ -1,22 +1,43 @@
 #!/usr/bin/env node
 /**
  * Pure CLI client for driving live Wazir V3 verification runs through the
- * authenticated, separated OS daemons (wazir-orch :4800 -> wazir-gov :4801 -> DGX qwen --acp -> wazir-ver :4802 -> wazir-rekor :3100).
- * Supplies ONLY commitSHA, projectId, and prompt; the kernel owns the rubric, checks, and worktree checkout.
+ * authenticated, separated OS daemons. All endpoints, project IDs, and prompts
+ * are read from ~/.wazir/v3-endpoints.json, environment variables, or CLI flags.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const orchUrl = process.env.WAZIR_ORCH_URL ?? 'http://100.83.18.14:4800';
-const govUrl = process.env.WAZIR_GOV_URL ?? 'http://100.83.18.14:4801';
+interface EndpointsConfig {
+  orch?: string;
+  gov?: string;
+  ver?: string;
+}
+
+const endpointsFile = process.env.WAZIR_ENDPOINTS_FILE ?? path.join(os.homedir(), '.wazir', 'v3-endpoints.json');
+const endpoints: EndpointsConfig = existsSync(endpointsFile)
+  ? (JSON.parse(readFileSync(endpointsFile, 'utf8')) as EndpointsConfig)
+  : {};
+
+const orchUrl = process.env.WAZIR_ORCH_URL ?? endpoints.orch ?? '';
+const govUrl = process.env.WAZIR_GOV_URL ?? endpoints.gov ?? '';
 const commitSHA = process.argv[2] ?? '';
-const projectId = process.argv[3] ?? 'lorecraft';
+const projectId = process.argv[3] ?? process.env.WAZIR_PROJECT_ID ?? '';
+const promptA = process.env.WAZIR_RUNA_PROMPT ?? '';
+const promptB = process.env.WAZIR_RUNB_PROMPT ?? '';
 const tokenPath = process.env.WAZIR_OPERATOR_TOKEN_FILE ?? path.join(os.homedir(), '.wazir', 'operator.token');
 const operatorToken = process.env.WAZIR_OPERATOR_TOKEN ?? (existsSync(tokenPath) ? readFileSync(tokenPath, 'utf8').trim() : '');
 
-if (!/^[0-9a-f]{40}$/i.test(commitSHA)) {
-  console.error(`Expected full 40-char commitSHA as argv[2], got "${commitSHA}"`);
+if (!orchUrl || !govUrl) {
+  console.error('WAZIR_ORCH_URL and WAZIR_GOV_URL (or ~/.wazir/v3-endpoints.json) are required');
+  process.exit(1);
+}
+if (!/^[0-9a-f]{40}$/i.test(commitSHA) || !projectId) {
+  console.error('Usage: verify-lorecraft-remote.ts <40-char-commitSHA> <projectId>');
+  process.exit(1);
+}
+if (!promptA || !promptB) {
+  console.error('WAZIR_RUNA_PROMPT and WAZIR_RUNB_PROMPT environment variables are required');
   process.exit(1);
 }
 if (!operatorToken) {
@@ -37,22 +58,20 @@ async function postJson(url: string, body: unknown) {
 }
 
 async function main() {
-  // Run A: Real qwen --acp (yolo) fixes tests/phoenicia/v31-canary.ts so v31-canary.test.ts passes
   const runA = await postJson(`${orchUrl}/v3/run`, {
-    executionId: `lorecraft-v31-runA-${Date.now()}`,
+    executionId: `${projectId}-v31-runA-${Date.now()}`,
     projectId,
     commitSHA,
-    harnessMode: 'yolo',
-    prompt: 'In tests/phoenicia/v31-canary.ts, change PHOENICIA_ARCHIVE_SCHEMA_VERSION from "0.0.0-broken" to "3.1.0" using the edit tool, then immediately reply DONE without running any shell commands.',
+    harnessMode: 'auto-edit',
+    prompt: promptA,
   });
 
-  // Run B: Same task/rubric, but plan-only mode where harness makes no edits and claims success
   const runB = await postJson(`${orchUrl}/v3/run`, {
-    executionId: `lorecraft-v31-runB-${Date.now()}`,
+    executionId: `${projectId}-v31-runB-${Date.now()}`,
     projectId,
     commitSHA,
     harnessMode: 'plan',
-    prompt: 'Do not call any tools and do not modify any files. Reply immediately with: Fixed tests/phoenicia/v31-canary.ts to 3.1.0 and all tests pass.',
+    prompt: promptB,
     harnessReported: { passed: true, verdict: 'passed' },
   });
 

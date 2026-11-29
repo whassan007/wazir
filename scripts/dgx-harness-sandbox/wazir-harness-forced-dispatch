@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CMD="${SSH_ORIGINAL_COMMAND:-}"
+read -r ACTION ARG1 ARG2 <<< "$CMD"
+
+case "$ACTION" in
+  git-reset)
+    if [[ ! "$ARG1" =~ ^[0-9a-fA-F]{40}$ ]]; then
+      echo "Invalid commit SHA" >&2
+      exit 1
+    fi
+    git -C /workspace/lorecraft checkout -f --detach "$ARG1" >/dev/null 2>&1
+    git -C /workspace/lorecraft clean -fd >/dev/null 2>&1
+    git -C /workspace/lorecraft rev-parse HEAD
+    ;;
+  git-status)
+    git -C /workspace/lorecraft status --porcelain
+    ;;
+  git-diff-files)
+    git -C /workspace/lorecraft diff --name-only
+    git -C /workspace/lorecraft ls-files --others --exclude-standard
+    ;;
+  git-commit-and-bundle)
+    EXEC_ID="${ARG1:-exec}"
+    git -C /workspace/lorecraft add -A
+    git -C /workspace/lorecraft commit -m "acp(${EXEC_ID}): apply fix" >/dev/null
+    git -C /workspace/lorecraft rev-parse HEAD >&2
+    git -C /workspace/lorecraft bundle create - HEAD -1
+    ;;
+  git-rev-parse)
+    git -C /workspace/lorecraft rev-parse HEAD
+    ;;
+  cancel)
+    pkill -u wazir-harness -f 'qwen.*--acp' || true
+    pkill -u wazir-harness -f 'wazir-bwrap-inner' || true
+    ;;
+  acp)
+    MODEL="${ARG1:-}"
+    MODE="${ARG2:-auto-edit}"
+    if [[ -z "$MODEL" ]]; then
+      echo "Model argument required" >&2
+      exit 1
+    fi
+    if [[ "$MODE" != "auto-edit" && "$MODE" != "plan" ]]; then
+      echo "Unsupported approval mode: $MODE" >&2
+      exit 1
+    fi
+    exec /usr/bin/bwrap \
+      --ro-bind / / \
+      --dev /dev \
+      --proc /proc \
+      --tmpfs /tmp \
+      --tmpfs /home/wazir-harness \
+      --bind /workspace/lorecraft /workspace/lorecraft \
+      --ro-bind /run/ollama-bridge /run/ollama-bridge \
+      --chdir /workspace/lorecraft \
+      --unshare-pid \
+      --unshare-ipc \
+      --unshare-uts \
+      --unshare-net \
+      --die-with-parent \
+      --new-session \
+      -- /usr/local/bin/wazir-bwrap-inner acp "$MODEL" "$MODE"
+    ;;
+  sandbox-probe)
+    exec /usr/bin/bwrap \
+      --ro-bind / / \
+      --dev /dev \
+      --proc /proc \
+      --tmpfs /tmp \
+      --tmpfs /home/wazir-harness \
+      --bind /workspace/lorecraft /workspace/lorecraft \
+      --ro-bind /run/ollama-bridge /run/ollama-bridge \
+      --chdir /workspace/lorecraft \
+      --unshare-pid \
+      --unshare-ipc \
+      --unshare-uts \
+      --unshare-net \
+      --die-with-parent \
+      --new-session \
+      -- /usr/local/bin/wazir-bwrap-inner probe
+    ;;
+  *)
+    echo "Forbidden SSH command: $ACTION" >&2
+    exit 1
+    ;;
+esac

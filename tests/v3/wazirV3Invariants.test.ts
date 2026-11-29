@@ -934,6 +934,7 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
       ceilings: { tokens: 100, requests: 10, costUsd: 1 },
       rekorClient,
       initialRubrics: [initialRubric],
+      operatorToken: 'op-secret-token',
       enforceOsUser: false,
     });
 
@@ -956,17 +957,31 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
       await expect(verifier.verifyAndAttest(badPayload as never)).rejects.toThrow(/kernel-owned/);
     }
 
-    // Spec I6: Learning and non-change-control callers cannot modify rubrics; advisory budget is forced to enforce: true
+    // Spec I6: Learning, missing operator approval, and non-change-control callers cannot modify rubrics; advisory budget is forced to enforce: true
     expect(() =>
       kernel.updateProjectRubric(
         { ...initialRubric, rubricVersion: 'v3.9-learning' },
-        { ticketId: 'learn-1', signature: signRubricChangeControl(gov, 'learn-1', { ...initialRubric, rubricVersion: 'v3.9-learning' }), callerSource: 'learning' },
+        {
+          ticketId: 'learn-1',
+          signature: signRubricChangeControl(gov, 'learn-1', { ...initialRubric, rubricVersion: 'v3.9-learning' }),
+          callerSource: 'learning',
+          operatorApprovalToken: 'op-secret-token',
+        },
       ),
     ).toThrow(/learning and external writes are forbidden/);
     expect(() =>
       kernel.updateProjectRubric(
+        { ...initialRubric, rubricVersion: 'v3.9-no-op' },
+        {
+          ticketId: 'chg-no-op',
+          signature: signRubricChangeControl(gov, 'chg-no-op', { ...initialRubric, rubricVersion: 'v3.9-no-op' }),
+        },
+      ),
+    ).toThrow(/operator approval/);
+    expect(() =>
+      kernel.updateProjectRubric(
         { ...initialRubric, rubricVersion: 'v3.9-forged' },
-        { ticketId: 'chg-1', signature: orch.sign(Buffer.from('forged')) },
+        { ticketId: 'chg-1', signature: orch.sign(Buffer.from('forged')), operatorApprovalToken: 'op-secret-token' },
       ),
     ).toThrow(/learning and external writes are forbidden/);
     await expect(
@@ -980,7 +995,7 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
       }),
     ).rejects.toThrow(/Hard budget ceiling/);
 
-    // Spec I7: Cross-project isolation (cannot target projB from repoDir kernel)
+    // Spec I7: Cross-project isolation & diff-based changedFiles policy check (cannot touch projB or .git/rego)
     await expect(
       kernel.grantLease({
         executionId: 'spec-i7-cross',
@@ -989,6 +1004,26 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
         action: { tool: 'acp_harness', input: { targetPath: path.join(projB, 'secret.ts') }, executionId: 'spec-i7-cross' },
         ttlMs: 5_000,
         budget: { accountId: 'local', modelId: 'm1', workload: 'coding', estimatedInputTokens: 10, estimatedOutputTokens: 0, requests: 1 },
+      }),
+    ).rejects.toThrow(/filesystem-outside-deny/);
+    await expect(
+      kernel.grantLease({
+        executionId: 'spec-i7-diff-escape',
+        stage: 'implement',
+        operation: 'checkpoint',
+        action: { tool: 'acp_harness', input: { changedFiles: ['src/ok.ts', '../outside.ts'] }, executionId: 'spec-i7-diff-escape' },
+        ttlMs: 5_000,
+        budget: { accountId: 'local', modelId: 'm1', workload: 'coding', estimatedInputTokens: 0, estimatedOutputTokens: 0, requests: 1 },
+      }),
+    ).rejects.toThrow(/filesystem-outside-deny/);
+    await expect(
+      kernel.grantLease({
+        executionId: 'spec-i7-diff-git',
+        stage: 'implement',
+        operation: 'checkpoint',
+        action: { tool: 'acp_harness', input: { changedFiles: ['.git/config'] }, executionId: 'spec-i7-diff-git' },
+        ttlMs: 5_000,
+        budget: { accountId: 'local', modelId: 'm1', workload: 'coding', estimatedInputTokens: 0, estimatedOutputTokens: 0, requests: 1 },
       }),
     ).rejects.toThrow(/filesystem-outside-deny/);
 
@@ -1041,14 +1076,21 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
     expect(verdictEvents).toHaveLength(1);
     expect((verdictEvents[0].data as Record<string, unknown>).verifierKeyId).toBe(ver.identity.keyId);
 
-    // Spec I10: Lint packages/core/src/v3/*.ts for hardcoded 0.0.0.0 / LAN / Tailscale IPs, daemon URLs, or model literals
-    const v3Files = collectTsFiles(path.resolve(process.cwd(), 'packages/core/src/v3'));
+    // Spec I10: Lint packages/core/src/v3/*.ts AND V3 scripts/ for hardcoded 0.0.0.0 / IPs / daemon URLs / model/user/canary literals
+    const v3Files = [
+      ...collectTsFiles(path.resolve(process.cwd(), 'packages/core/src/v3')),
+      path.resolve(process.cwd(), 'scripts/run-v3-principal-daemon.ts'),
+      path.resolve(process.cwd(), 'scripts/rekor-service.mjs'),
+      path.resolve(process.cwd(), 'scripts/verify-lorecraft-remote.ts'),
+    ];
     const forbiddenLiterals = [
       /['"]0\.0\.0\.0['"]/,
       /100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+/,
       /192\.168\.\d+\.\d+/,
       /http:\/\/127\.0\.0\.1:(?:4800|4801|4802|3100)/,
       /['"](?:qwen3-coder|claude-sonnet|claude-opus|deepseek-r1)[^'"]*['"]/,
+      /['"]wael['"]/,
+      /v31-canary\.ts/,
     ];
     for (const file of v3Files) {
       const content = readFileSync(file, 'utf8')

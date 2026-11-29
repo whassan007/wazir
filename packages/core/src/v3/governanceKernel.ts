@@ -7,7 +7,7 @@ import { TokenBudgetManager } from '../resources/budgetManager.js';
 import type { ResourceLedger } from '../resources/ledger.js';
 import type { ResourceAdmissionRequest } from '../resources/types.js';
 import { verifyVerifierStatement, type DSSEEnvelope, type RekorLogClient, type RekorOnlineBundle } from './attestation.js';
-import { assertPrincipalSeparation, v3CanonicalJson, verifyPrincipalSignature, type PrincipalIdentity, type WazirPrincipal } from './principals.js';
+import { assertPrincipalSeparation, v3CanonicalJson, verifyOperatorBearerToken, verifyPrincipalSignature, type PrincipalIdentity, type WazirPrincipal } from './principals.js';
 
 export type LeaseOperation = 'dispatch' | 'checkpoint';
 export interface LeaseContext {
@@ -127,6 +127,8 @@ export interface GovernanceKernelOptions {
   rekorClient?: Pick<RekorLogClient, 'verifyInclusion'>;
   /** Initial kernel-owned versioned rubrics seeded per projectId. */
   initialRubrics?: readonly ProjectRubric[];
+  /** Operator token required to authorize rubric change-control updates. */
+  operatorToken?: string;
   /** Explicit in-process test harness only. Production defaults to OS identity enforcement. */
   enforceOsUser?: boolean;
 }
@@ -224,6 +226,7 @@ export class WazirGovernanceKernel {
   #stagePolicies: Record<string, StagePolicySpec>;
   #requireCallerProof: boolean;
   #rekorClient?: Pick<RekorLogClient, 'verifyInclusion'>;
+  #operatorToken?: string;
 
   constructor(options: GovernanceKernelOptions) {
     assertPrincipalSeparation(options.principals);
@@ -245,6 +248,7 @@ export class WazirGovernanceKernel {
     this.#stagePolicies = options.stagePolicies ?? DEFAULT_STAGE_POLICIES;
     this.#requireCallerProof = options.requireCallerProof ?? false;
     this.#rekorClient = options.rekorClient;
+    this.#operatorToken = options.operatorToken;
     this.#ledger.transaction(() => {
       const stored = this.#ledger.getMeta(STATE_KEY);
       if (stored) {
@@ -426,11 +430,18 @@ export class WazirGovernanceKernel {
 
   updateProjectRubric(
     rubric: ProjectRubric,
-    changeControl: { ticketId: string; signature: string; callerSource?: string },
+    changeControl: { ticketId: string; signature: string; callerSource?: string; operatorApprovalToken?: string },
   ): SignedProjectRubric {
+    const hasOperatorApproval = this.#operatorToken
+      ? Boolean(
+          changeControl?.operatorApprovalToken &&
+          verifyOperatorBearerToken({ authorization: `Bearer ${changeControl.operatorApprovalToken}` }, this.#operatorToken),
+        )
+      : Boolean(changeControl?.operatorApprovalToken);
     if (
       !changeControl ||
       changeControl.callerSource === 'learning' ||
+      !hasOperatorApproval ||
       !changeControl.ticketId ||
       typeof changeControl.signature !== 'string' ||
       !verifyPrincipalSignature(this.identity, rubricChangeControlBytes(changeControl.ticketId, rubric), changeControl.signature)
@@ -439,7 +450,7 @@ export class WazirGovernanceKernel {
         projectId: rubric?.projectId,
         callerSource: changeControl?.callerSource ?? 'unknown',
       });
-      throw new Error('Rubric modification requires wazir-gov change-control signature; learning and external writes are forbidden');
+      throw new Error('Rubric modification requires wazir-gov change-control signature and operator approval; learning and external writes are forbidden');
     }
     const signed: SignedProjectRubric = {
       rubric: structuredClone(rubric),

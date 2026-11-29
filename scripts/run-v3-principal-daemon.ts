@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
-import { execFileSync as spawnExecFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { userInfo } from 'node:os';
@@ -30,30 +30,53 @@ import type { CallerLeaseProof } from '../packages/core/src/v3/orchestratorProce
 import { PolicyEngine } from '../packages/core/src/services/policyEngine.js';
 import { AccountRegistry, DEFAULT_POLICY, ResourceLedger, TokenBudgetManager } from '../packages/core/src/resources/index.js';
 
-function argValue(flag: string, fallback: string): string {
+function argValue(flag: string, fallback = ''): string {
   const idx = process.argv.indexOf(flag);
   return idx >= 0 && process.argv[idx + 1] ? process.argv[idx + 1] : fallback;
 }
 
-const role = argValue('--role', '') as WazirPrincipalId;
-const keyPath = argValue('--key', '');
-const pubDir = argValue('--pub-dir', '/etc/wazir/keys/pub');
-const port = Number(argValue('--port', '0'));
-const host = assertAllowedBindHost(argValue('--host', '127.0.0.1'));
-const govUrl = argValue('--gov-url', 'http://127.0.0.1:4801');
-const verUrl = argValue('--ver-url', 'http://127.0.0.1:4802');
-const rekorUrl = argValue('--rekor-url', 'http://127.0.0.1:3100');
-const rekorPubFile = argValue('--rekor-pub-file', '/etc/wazir/keys/pub/rekor.pub.pem');
-const ledgerPath = argValue('--ledger', '/var/lib/wazir-gov/ledger.db');
-const rubricsFile = argValue('--rubrics-file', '/var/lib/wazir-gov/rubrics.json');
-const operatorTokenFile = argValue('--operator-token-file', '/etc/wazir/operator.token');
-const workspaceRoot = argValue('--workspace', '/var/lib/wazir-ver/repos/lorecraft');
-const remoteWorkspaceRoot = argValue('--remote-workspace', '/home/wael/lorecraft-workspace');
-const remoteHarnessHost = argValue('--remote-harness-host', '100.113.62.112');
-const remoteHarnessUser = argValue('--remote-harness-user', 'wael');
-const remoteQwenBin = argValue('--remote-qwen-bin', `/home/${remoteHarnessUser}/.local/bin/qwen`);
-const remoteModel = argValue('--remote-model', 'qwen3-coder:30b');
-const remoteOpenAiBaseUrl = argValue('--remote-openai-base-url', 'http://127.0.0.1:11434/v1');
+interface DaemonConfig {
+  host?: string;
+  pubDir?: string;
+  govUrl?: string;
+  verUrl?: string;
+  rekorUrl?: string;
+  rekorPubFile?: string;
+  ledgerPath?: string;
+  rubricsFile?: string;
+  operatorTokenFile?: string;
+  workspaceRoot?: string;
+  remoteHarnessHost?: string;
+  remoteHarnessPort?: number;
+  remoteHarnessUser?: string;
+  remoteModel?: string;
+  govUid?: number;
+  orchUid?: number;
+  verUid?: number;
+}
+
+const configPath = argValue('--config', process.env.WAZIR_DAEMON_CONFIG ?? '/etc/wazir/daemon-config.json');
+const fileCfg: DaemonConfig = existsSync(configPath)
+  ? (JSON.parse(readFileSync(configPath, 'utf8')) as DaemonConfig)
+  : {};
+
+const role = argValue('--role', process.env.WAZIR_ROLE ?? '') as WazirPrincipalId;
+const keyPath = argValue('--key', process.env.WAZIR_KEY_PATH ?? '');
+const pubDir = argValue('--pub-dir', fileCfg.pubDir ?? process.env.WAZIR_PUB_DIR ?? '/etc/wazir/keys/pub');
+const port = Number(argValue('--port', process.env.WAZIR_PORT ?? '0'));
+const host = assertAllowedBindHost(argValue('--host', fileCfg.host ?? process.env.WAZIR_BIND_HOST ?? '127.0.0.1'));
+const govUrl = argValue('--gov-url', fileCfg.govUrl ?? process.env.WAZIR_GOV_URL ?? '');
+const verUrl = argValue('--ver-url', fileCfg.verUrl ?? process.env.WAZIR_VER_URL ?? '');
+const rekorUrl = argValue('--rekor-url', fileCfg.rekorUrl ?? process.env.WAZIR_REKOR_URL ?? '');
+const rekorPubFile = argValue('--rekor-pub-file', fileCfg.rekorPubFile ?? '/etc/wazir/keys/pub/rekor.pub.pem');
+const ledgerPath = argValue('--ledger', fileCfg.ledgerPath ?? '/var/lib/wazir-gov/ledger.db');
+const rubricsFile = argValue('--rubrics-file', fileCfg.rubricsFile ?? '/var/lib/wazir-gov/rubrics.json');
+const operatorTokenFile = argValue('--operator-token-file', fileCfg.operatorTokenFile ?? '/etc/wazir/operator.token');
+const workspaceRoot = argValue('--workspace', fileCfg.workspaceRoot ?? process.env.WAZIR_WORKSPACE_ROOT ?? '');
+const remoteHarnessHost = argValue('--remote-harness-host', fileCfg.remoteHarnessHost ?? process.env.WAZIR_REMOTE_HARNESS_HOST ?? '');
+const remoteHarnessPort = Number(argValue('--remote-harness-port', String(fileCfg.remoteHarnessPort ?? process.env.WAZIR_REMOTE_HARNESS_PORT ?? '2222')));
+const remoteHarnessUser = argValue('--remote-harness-user', fileCfg.remoteHarnessUser ?? process.env.WAZIR_REMOTE_HARNESS_USER ?? '');
+const remoteModel = argValue('--remote-model', fileCfg.remoteModel ?? process.env.WAZIR_REMOTE_MODEL ?? '');
 const enforceOsUser = !process.argv.includes('--no-enforce-os-user');
 
 if (!['wazir-gov', 'wazir-orch', 'wazir-ver'].includes(role)) {
@@ -85,9 +108,9 @@ if (enforceOsUser) {
   principal.assertCurrentProcess();
 }
 
-const govUid = role === 'wazir-gov' ? uid : Number(argValue('--gov-uid', '995'));
-const orchUid = role === 'wazir-orch' ? uid : Number(argValue('--orch-uid', '994'));
-const verUid = role === 'wazir-ver' ? uid : Number(argValue('--ver-uid', '993'));
+const govUid = role === 'wazir-gov' ? uid : Number(argValue('--gov-uid', String(fileCfg.govUid ?? '995')));
+const orchUid = role === 'wazir-orch' ? uid : Number(argValue('--orch-uid', String(fileCfg.orchUid ?? '994')));
+const verUid = role === 'wazir-ver' ? uid : Number(argValue('--ver-uid', String(fileCfg.verUid ?? '993')));
 
 const principals: readonly PrincipalIdentity[] = [
   role === 'wazir-gov' ? principal.identity : loadPublicIdentity('wazir-gov', govUid),
@@ -112,7 +135,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(json);
 }
 
-async function signedFetch(targetUrl: string, method: string, bodyObj?: unknown): Promise<Response> {
+async function signedFetch(targetUrl: string, method: string, bodyObj?: unknown, extraHeaders?: Record<string, string>): Promise<Response> {
   const u = new URL(targetUrl);
   const pathWithQuery = `${u.pathname}${u.search}`;
   const rawBody = bodyObj === undefined ? '' : JSON.stringify(bodyObj);
@@ -121,6 +144,7 @@ async function signedFetch(targetUrl: string, method: string, bodyObj?: unknown)
     method,
     headers: {
       ...authHeaders,
+      ...(extraHeaders ?? {}),
       ...(bodyObj !== undefined ? { 'content-type': 'application/json' } : {}),
     },
     ...(bodyObj !== undefined ? { body: rawBody } : {}),
@@ -128,6 +152,7 @@ async function signedFetch(targetUrl: string, method: string, bodyObj?: unknown)
 }
 
 async function loadRekorClient(): Promise<RekorLogClient> {
+  if (!rekorUrl) throw new Error('WAZIR_REKOR_URL / --rekor-url is required');
   if (existsSync(rekorPubFile)) {
     return new RekorLogClient({ url: rekorUrl, logPublicKeyPem: readFileSync(rekorPubFile, 'utf8') });
   }
@@ -138,6 +163,7 @@ async function loadRekorClient(): Promise<RekorLogClient> {
 let handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void;
 
 if (role === 'wazir-gov') {
+  if (!workspaceRoot) throw new Error('wazir-gov requires --workspace or config.workspaceRoot');
   mkdirSync(path.dirname(ledgerPath), { recursive: true, mode: 0o700 });
   const ledger = new ResourceLedger(ledgerPath);
   const budget = new TokenBudgetManager(
@@ -159,6 +185,7 @@ if (role === 'wazir-gov') {
     ceilings: { tokens: 10_000_000, requests: 10_000, costUsd: 1000 },
     rekorClient,
     initialRubrics,
+    operatorToken,
     enforceOsUser,
     requireCallerProof: true,
   });
@@ -200,7 +227,8 @@ if (role === 'wazir-gov') {
           allowedPrincipals: ['wazir-ver', 'wazir-orch', 'wazir-gov'],
           allowOperatorToken: true, operatorToken,
         });
-        const projectId = decodeURIComponent(url.pathname.slice('/v3/rubrics/'.length)) || 'lorecraft';
+        const projectId = decodeURIComponent(url.pathname.slice('/v3/rubrics/'.length));
+        if (!projectId) return sendJson(res, 400, { error: 'projectId is required' });
         return sendJson(res, 200, kernel.getProjectRubric(projectId));
       }
       if (req.method === 'POST' && url.pathname === '/v3/rubrics') {
@@ -209,10 +237,19 @@ if (role === 'wazir-gov') {
           allowedPrincipals: ['wazir-gov'],
         });
         const body = parseJson(rawBody);
-        const updated = kernel.updateProjectRubric(
-          body.rubric as ProjectRubric,
-          body.changeControl as { ticketId: string; signature: string; callerSource?: string },
-        );
+        const headerOpToken = typeof req.headers['x-wazir-operator-token'] === 'string'
+          ? req.headers['x-wazir-operator-token']
+          : undefined;
+        const cc = (body.changeControl ?? {}) as {
+          ticketId: string;
+          signature: string;
+          callerSource?: string;
+          operatorApprovalToken?: string;
+        };
+        const updated = kernel.updateProjectRubric(body.rubric as ProjectRubric, {
+          ...cc,
+          operatorApprovalToken: cc.operatorApprovalToken ?? headerOpToken,
+        });
         return sendJson(res, 200, updated);
       }
       if (req.method === 'POST' && url.pathname === '/v3/ledger/verdict') {
@@ -241,6 +278,9 @@ if (role === 'wazir-gov') {
     }
   };
 } else if (role === 'wazir-orch') {
+  if (!govUrl || !verUrl || !remoteHarnessHost || !remoteHarnessUser || !remoteModel) {
+    throw new Error('wazir-orch requires govUrl, verUrl, remoteHarnessHost, remoteHarnessUser, and remoteModel in config/flags');
+  }
   const govPub = principals.find(p => p.principalId === 'wazir-gov')!;
   const governancePort = {
     async consumeLease(grant: LeaseGrant, context: LeaseContext, callerProof?: CallerLeaseProof): Promise<boolean> {
@@ -254,6 +294,7 @@ if (role === 'wazir-gov') {
     },
   };
 
+  const sshBaseArgs = ['-o', 'BatchMode=yes', '-p', String(remoteHarnessPort), `${remoteHarnessUser}@${remoteHarnessHost}`];
   const activeRemoteCancel = new Map<string, () => Promise<void>>();
   const commitBundles = new Map<string, Buffer>();
 
@@ -294,17 +335,19 @@ if (role === 'wazir-gov') {
         const body = parseJson(rawBody);
         assertNoCallerRubricFields(body, '/v3/run');
         const executionId = String(body.executionId ?? `v3-exec-${Date.now()}`);
-        const projectId = String(body.projectId ?? 'lorecraft');
+        const projectId = typeof body.projectId === 'string' && body.projectId ? body.projectId : '';
+        if (!projectId) throw new Error('projectId is required');
         const commitSHA = assertValidCommitSha(body.commitSHA);
-        const prompt = String(body.prompt ?? 'Fix failing canary test in Lorecraft');
-        const approvalMode = body.harnessMode === 'plan' ? 'plan' : 'yolo';
+        const prompt = String(body.prompt ?? '');
+        if (!prompt) throw new Error('prompt is required');
+        const approvalMode = body.harnessMode === 'plan' ? 'plan' : 'auto-edit';
         const harnessReported = body.harnessReported as { passed?: boolean; verdict?: string } | undefined;
 
         const leaseReq: LeaseRequest = {
           executionId,
           stage: 'implement',
           operation: 'dispatch',
-          action: { tool: 'acp_harness', input: { prompt, commitSHA, targetPath: 'tests/phoenicia/v31-canary.ts' }, executionId },
+          action: { tool: 'acp_harness', input: { prompt, commitSHA }, executionId },
           ttlMs: 150_000,
           budget: { accountId: 'dgx-harness', modelId: remoteModel, workload: 'coding', estimatedInputTokens: 2000, estimatedOutputTokens: 1000, requests: 1 },
         };
@@ -316,34 +359,18 @@ if (role === 'wazir-gov') {
         }
         const grant = await grantResp.json() as LeaseGrant;
 
-        // Reset remote DGX Spark workspace cleanly to the base commitSHA before dispatching qwen --acp
-        spawnExecFileSync('ssh', [
-          '-o', 'BatchMode=yes',
-          `${remoteHarnessUser}@${remoteHarnessHost}`,
-          `git -C ${remoteWorkspaceRoot} checkout -f --detach ${commitSHA} && git -C ${remoteWorkspaceRoot} clean -fd`,
-        ], { encoding: 'utf8' });
-
-        const qwenCmd = [
-          `cd ${remoteWorkspaceRoot} &&`,
-          remoteQwenBin,
-          '--bare',
-          '--approval-mode', approvalMode,
-          '--auth-type', 'openai',
-          '--openai-base-url', remoteOpenAiBaseUrl,
-          '--openai-api-key', 'ollama',
-          '-m', remoteModel,
-          '--acp',
-        ].join(' ');
+        // Reset isolated wazir-harness worktree on DGX Spark via forced SSH command
+        execFileSync('ssh', [...sshBaseArgs, `git-reset ${commitSHA}`], { encoding: 'utf8' });
 
         const transport = new SubprocessAcpTransport({
           command: 'ssh',
-          args: ['-o', 'BatchMode=yes', `${remoteHarnessUser}@${remoteHarnessHost}`, qwenCmd],
+          args: [...sshBaseArgs, `acp ${remoteModel} ${approvalMode}`],
           timeoutMs: 120_000,
           protocol: 'jsonrpc-acp',
-          remoteCwd: remoteWorkspaceRoot,
+          remoteCwd: '/workspace/lorecraft',
         });
         const driver = new AcpHarnessDriver({
-          worktreeRoot: workspaceRoot,
+          worktreeRoot: workspaceRoot || process.cwd(),
           governor: govPub,
           orchestrator: principal.identity,
           orchestratorPrincipal: principal,
@@ -352,7 +379,7 @@ if (role === 'wazir-gov') {
         });
 
         activeRemoteCancel.set(executionId, async () => {
-          spawnExecFileSync('ssh', ['-o', 'BatchMode=yes', `${remoteHarnessUser}@${remoteHarnessHost}`, 'pkill -f "[q]wen.*--acp" || true']);
+          execFileSync('ssh', [...sshBaseArgs, 'cancel']);
         });
 
         let acpResult;
@@ -361,37 +388,45 @@ if (role === 'wazir-gov') {
             context: leaseReq,
             grant,
             prompt,
-            targetPath: 'tests/phoenicia/v31-canary.ts',
           });
         } finally {
           activeRemoteCancel.delete(executionId);
         }
 
-        // Check if the real ACP harness produced changes on DGX Spark; if so, commit and bundle them for wazir-ver
-        const statusOut = spawnExecFileSync('ssh', [
-          '-o', 'BatchMode=yes',
-          `${remoteHarnessUser}@${remoteHarnessHost}`,
-          `git -C ${remoteWorkspaceRoot} status --porcelain`,
-        ], { encoding: 'utf8' }).trim();
+        // Inspect actual changed files from the harness diff, validate via PolicyEngine checkpoint lease, then commit & bundle
+        const diffFilesRaw = execFileSync('ssh', [...sshBaseArgs, 'git-diff-files'], { encoding: 'utf8' }).trim();
+        const changedFiles = diffFilesRaw ? diffFilesRaw.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
 
         let producedCommitSHA = commitSHA;
         let bundleUrl: string | undefined;
-        if (statusOut.length > 0) {
-          producedCommitSHA = spawnExecFileSync('ssh', [
-            '-o', 'BatchMode=yes',
-            `${remoteHarnessUser}@${remoteHarnessHost}`,
-            `git -C ${remoteWorkspaceRoot} add -A && git -C ${remoteWorkspaceRoot} commit -m "acp(${executionId}): apply fix" >/dev/null && git -C ${remoteWorkspaceRoot} rev-parse HEAD`,
-          ], { encoding: 'utf8' }).trim();
-          const bundleBytes = spawnExecFileSync('ssh', [
-            '-o', 'BatchMode=yes',
-            `${remoteHarnessUser}@${remoteHarnessHost}`,
-            `git -C ${remoteWorkspaceRoot} bundle create - HEAD -1`,
-          ]);
+        if (changedFiles.length > 0) {
+          const checkpointReq: LeaseRequest = {
+            executionId,
+            stage: 'implement',
+            operation: 'checkpoint',
+            action: { tool: 'acp_harness', input: { commitSHA, changedFiles }, executionId },
+            ttlMs: 30_000,
+            budget: { accountId: 'dgx-harness', modelId: remoteModel, workload: 'coding', estimatedInputTokens: 0, estimatedOutputTokens: 0, requests: 1 },
+          };
+          const cpGrantResp = await signedFetch(`${govUrl}/v3/leases/grant`, 'POST', checkpointReq);
+          if (!cpGrantResp.ok) {
+            const err = await cpGrantResp.json().catch(() => ({})) as { error?: string };
+            return sendJson(res, 403, { error: err.error ?? `Diff policy lease denied: HTTP ${cpGrantResp.status}` });
+          }
+          const cpGrant = await cpGrantResp.json() as LeaseGrant;
+          const cpProof: CallerLeaseProof = {
+            principalId: 'wazir-orch',
+            keyId: principal.identity.keyId,
+            signature: principal.sign(Buffer.from(`WazirConsumeLease/v3\n${cpGrant.leaseId}\n${cpGrant.executionId}\n${cpGrant.fencingToken}`)),
+          };
+          await governancePort.consumeLease(cpGrant, checkpointReq, cpProof);
+
+          const bundleBytes = execFileSync('ssh', [...sshBaseArgs, `git-commit-and-bundle ${executionId}`]);
+          producedCommitSHA = execFileSync('ssh', [...sshBaseArgs, 'git-rev-parse'], { encoding: 'utf8' }).trim();
           commitBundles.set(executionId, bundleBytes);
           bundleUrl = `http://${host}:${port}/v3/bundles/${encodeURIComponent(executionId)}`;
         }
 
-        // Ask wazir-ver (:4802) to verify using the kernel-owned rubric in a fresh git worktree + bwrap
         const verifyResp = await signedFetch(`${verUrl}/v3/verify`, 'POST', {
           executionId,
           projectId,
@@ -401,7 +436,16 @@ if (role === 'wazir-gov') {
         });
         const verifyData = await verifyResp.json();
         commitBundles.delete(executionId);
-        return sendJson(res, verifyResp.status, { executionId, projectId, baseCommitSHA: commitSHA, producedCommitSHA, acpResult, verification: verifyData });
+        return sendJson(res, verifyResp.status, {
+          executionId,
+          projectId,
+          approvalMode,
+          changedFiles,
+          baseCommitSHA: commitSHA,
+          producedCommitSHA,
+          acpResult,
+          verification: verifyData,
+        });
       }
       return sendJson(res, 404, { error: 'Not found' });
     } catch (error: unknown) {
@@ -411,6 +455,7 @@ if (role === 'wazir-gov') {
   };
 } else {
   // wazir-ver (:4802)
+  if (!govUrl) throw new Error('wazir-ver requires --gov-url or config.govUrl');
   let cachedRekorClient: RekorLogClient | undefined;
   const getRekorClient = async (): Promise<RekorLogClient> => {
     if (cachedRekorClient) return cachedRekorClient;
@@ -440,7 +485,8 @@ if (role === 'wazir-gov') {
         const body = parseJson(rawBody);
         assertNoCallerRubricFields(body, '/v3/verify');
         const executionId = String(body.executionId ?? `ver-${Date.now()}`);
-        const projectId = String(body.projectId ?? 'lorecraft');
+        const projectId = typeof body.projectId === 'string' && body.projectId ? body.projectId : '';
+        if (!projectId) throw new Error('projectId is required');
         const commitSHA = assertValidCommitSha(body.commitSHA);
         const harnessReported = body.harnessReported as { passed?: boolean } | undefined;
 
@@ -451,7 +497,6 @@ if (role === 'wazir-gov') {
         }
         const signedRubric = await rubricResp.json() as SignedProjectRubric;
 
-        // If orchestrator produced a new commit on the remote worker, fetch its git bundle into the verifier's repo
         if (typeof body.bundleUrl === 'string' && body.bundleUrl) {
           const bResp = await signedFetch(body.bundleUrl, 'GET');
           if (!bResp.ok) throw new Error(`Failed to fetch commit bundle: HTTP ${bResp.status}`);
@@ -459,9 +504,9 @@ if (role === 'wazir-gov') {
           const tmpBundle = `/tmp/wazir-ver-bundle-${executionId}.bundle`;
           writeFileSync(tmpBundle, bundleBuf, { mode: 0o600 });
           try {
-            spawnExecFileSync('git', ['-C', signedRubric.rubric.repoPath, 'fetch', tmpBundle, `HEAD:refs/heads/v31-verify-${executionId}`]);
+            execFileSync('git', ['-C', signedRubric.rubric.repoPath, 'fetch', tmpBundle, `HEAD:refs/heads/v31-verify-${executionId}`]);
           } finally {
-            spawnExecFileSync('rm', ['-f', tmpBundle]);
+            execFileSync('rm', ['-f', tmpBundle]);
           }
         }
 

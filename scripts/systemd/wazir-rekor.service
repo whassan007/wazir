@@ -1,0 +1,18 @@
+[Unit]
+Description=Wazir V3 Self-Hosted Rekor Transparency Log
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wazir-rekor
+Group=wazir-rekor
+EnvironmentFile=/etc/wazir/rekor.env
+ExecStart=/usr/local/bin/wazir-node /opt/wazir/rekor-service.mjs --host ${WAZIR_REKOR_HOST} --port ${WAZIR_REKOR_PORT} --data-dir /var/lib/wazir-rekor --key-file /etc/wazir/keys/rekor/ecdsa.key --enforce-os-user
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
