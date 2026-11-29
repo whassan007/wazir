@@ -77,7 +77,8 @@ export interface ReservationRow {
 export type LedgerEventKind =
   | 'admitted' | 'deferred' | 'blocked' | 'settled' | 'released' | 'expired' | 'duplicate_settle'
   | 'rate_limited' | 'auth_failed' | 'quota_exhausted' | 'provider_error' | 'ambiguous'
-  | 'emergency_stop' | 'emergency_resume' | 'health_changed' | 'routing';
+  | 'emergency_stop' | 'emergency_resume' | 'health_changed' | 'routing'
+  | 'v3_lease_granted' | 'v3_lease_consumed' | 'v3_lease_revoked' | 'v3_lease_denied';
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
