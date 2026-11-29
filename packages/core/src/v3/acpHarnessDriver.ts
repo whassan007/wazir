@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { verifyLeaseGrant, type LeaseContext, type LeaseGrant } from './governanceKernel.js';
@@ -295,6 +296,108 @@ export class AcpHarnessDriver {
       trusted: false,
       harness: PINNED_DEEPSEEK_HARNESS_DESCRIPTOR,
       events,
+    };
+  }
+}
+
+export interface SubprocessAcpTransportOptions {
+  command?: string;
+  args?: readonly string[];
+  timeoutMs?: number;
+}
+
+/**
+ * Spawns an external ACP-compatible harness subprocess (e.g., pinned `deepseek-harness`)
+ * inside `worktreeRoot` with sanitized untrusted env and JSON-lines stdio framing.
+ */
+export class SubprocessAcpTransport implements AcpTransport {
+  #command: string;
+  #args: readonly string[];
+  #timeoutMs: number;
+
+  constructor(options: SubprocessAcpTransportOptions = {}) {
+    this.#command = options.command ?? 'deepseek-harness';
+    this.#args = [...(options.args ?? ['--acp'])];
+    this.#timeoutMs = options.timeoutMs ?? 30_000;
+  }
+
+  async startSession(input: AcpSessionStartInput): Promise<AcpSessionHandle> {
+    const child = spawn(this.#command, [...this.#args], {
+      cwd: input.worktreeRoot,
+      env: { ...input.env, PATH: process.env.PATH ?? '/usr/bin:/bin' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const sessionId = `acp-proc-${child.pid ?? 'unknown'}-${input.executionId}`;
+
+    return {
+      sessionId,
+      sendPrompt: (prompt, onEvent) =>
+        new Promise<void>((resolve, reject) => {
+          let buffer = '';
+          let stderr = '';
+          const timer = setTimeout(() => {
+            child.kill('SIGKILL');
+            reject(new Error(`ACP subprocess timed out after ${this.#timeoutMs}ms`));
+          }, this.#timeoutMs);
+
+          const cleanup = () => {
+            clearTimeout(timer);
+            child.stdout?.removeAllListeners();
+            child.stderr?.removeAllListeners();
+            child.removeAllListeners();
+          };
+
+          child.stdout?.on('data', (chunk: Buffer | string) => {
+            buffer += chunk.toString();
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed) continue;
+              try {
+                onEvent(JSON.parse(trimmed) as AcpRawEvent);
+              } catch (err) {
+                cleanup();
+                reject(err instanceof Error ? err : new Error(String(err)));
+                return;
+              }
+            }
+          });
+
+          child.stderr?.on('data', (chunk: Buffer | string) => {
+            stderr += chunk.toString();
+          });
+
+          child.once('error', err => {
+            cleanup();
+            reject(err);
+          });
+
+          child.once('close', code => {
+            cleanup();
+            if (buffer.trim()) {
+              try {
+                onEvent(JSON.parse(buffer.trim()) as AcpRawEvent);
+              } catch (err) {
+                reject(err instanceof Error ? err : new Error(String(err)));
+                return;
+              }
+            }
+            if (code === 0) {
+              resolve();
+            } else {
+              reject(new Error(`ACP subprocess exited with code ${code}: ${stderr.trim()}`));
+            }
+          });
+
+          child.stdin?.write(`${JSON.stringify({ type: 'prompt', prompt })}\n`);
+          child.stdin?.end();
+        }),
+      close: async () => {
+        if (!child.killed) {
+          child.kill('SIGTERM');
+        }
+      },
     };
   }
 }

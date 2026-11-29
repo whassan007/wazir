@@ -65,3 +65,50 @@ export async function buildDynamoTrtLlmRequest(model: string, prompt: string, en
 
     return response.json();
 }
+
+export interface NvidiaFleetEndpoint {
+    nodeId: string;
+    url: string;
+}
+
+export interface NvidiaFleetProbeResult {
+    nodes: Array<{ nodeId: string; url: string; online: boolean; status: number | null; detail: string }>;
+    recommendedExecutor: "nvidia_fleet" | "gemini_fallback";
+}
+
+export async function probeNvidiaFleetEndpoints(
+    endpoints: readonly NvidiaFleetEndpoint[],
+    options: { timeoutMs?: number; fetch?: typeof globalThis.fetch } = {},
+): Promise<NvidiaFleetProbeResult> {
+    const fetcher = options.fetch ?? globalThis.fetch;
+    const timeoutMs = options.timeoutMs ?? 2_000;
+    const nodes = await Promise.all(
+        endpoints.map(async (ep) => {
+            try {
+                const response = await fetcher(ep.url, {
+                    method: "GET",
+                    signal: AbortSignal.timeout(timeoutMs),
+                });
+                return {
+                    nodeId: ep.nodeId,
+                    url: ep.url,
+                    online: response.ok,
+                    status: response.status,
+                    detail: response.ok ? `HTTP ${response.status}` : `Unhealthy HTTP ${response.status}`,
+                };
+            } catch (error: unknown) {
+                return {
+                    nodeId: ep.nodeId,
+                    url: ep.url,
+                    online: false,
+                    status: null,
+                    detail: error instanceof Error ? error.message : String(error),
+                };
+            }
+        }),
+    );
+    return {
+        nodes,
+        recommendedExecutor: nodes.some((n) => n.online) ? "nvidia_fleet" : "gemini_fallback",
+    };
+}
