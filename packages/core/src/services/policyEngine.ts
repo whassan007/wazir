@@ -1451,6 +1451,26 @@ export class PolicyEngine {
       return this.classifyShell(request);
     }
 
+    // 5b. acp_harness — quarantined untrusted ACP harness dispatch
+    if (lower === 'acp_harness') {
+      const targetPath = typeof request.input?.targetPath === 'string' ? request.input.targetPath : undefined;
+      if (targetPath) {
+        const absolute = path.resolve(projectRoot, targetPath);
+        if (!isRealpathInsideProject(projectRoot, absolute)) {
+          return {
+            decision: 'deny',
+            rule: 'filesystem-outside-deny',
+            reasons: [`acp_harness targetPath '${targetPath}' is outside project root '${projectRoot}'`],
+          };
+        }
+      }
+      return {
+        decision: 'allow',
+        rule: 'v3-acp-harness-quarantined',
+        reasons: ['ACP harness runs in untrusted worktree quarantine'],
+      };
+    }
+
     // 6. Unknown tools
     return {
       decision: 'deny',

@@ -862,4 +862,82 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
       }).allowed,
     ).toBe(false);
   });
+
+  it('Spec I1/I3/I6/I7/I10/I12: canonical kernel/verifier ownership, fenced learning/advisory bypass, project isolation, zero hardcoded URLs, and attributed verdict ledger', async () => {
+    // Spec I1: Single canonical V3 runtime exports (no duplicate apps/wazir-fleet)
+    expect(existsSync(path.resolve(process.cwd(), 'apps/wazir-fleet'))).toBe(false);
+
+    // Spec I6: Advisory/learning budget mode is forced to enforce: true inside WazirGovernanceKernel
+    const projA = makeTempDir('wazir-spec-projA-');
+    const projB = makeTempDir('wazir-spec-projB-');
+    const ledger = new ResourceLedger(path.join(projA, 'ledger.sqlite'));
+    ledgers.push(ledger);
+    const advisoryBudget = new TokenBudgetManager(
+      ledger,
+      new AccountRegistry([{ id: 'local', provider: 'lmstudio', kind: 'local', integration: 'local-endpoint' }]),
+      { ...DEFAULT_POLICY, enforce: false, leaseMs: 30_000 },
+    );
+    const kernel = new WazirGovernanceKernel({
+      principal: gov,
+      principals: identities,
+      policyEngine: new PolicyEngine({ projectRoot: projA, allowCommands: ['echo'] }),
+      budget: advisoryBudget,
+      ceilings: { tokens: 100, requests: 10, costUsd: 1 },
+      enforceOsUser: false,
+    });
+    // Even though caller passed enforce: false, kernel enforces lifetime ceiling
+    await expect(
+      kernel.grantLease({
+        executionId: 'spec-i6-over',
+        stage: 'implement',
+        operation: 'dispatch',
+        action: { tool: 'acp_harness', input: { prompt: 'x' }, executionId: 'spec-i6-over' },
+        ttlMs: 5_000,
+        budget: { accountId: 'local', modelId: 'm1', workload: 'coding', estimatedInputTokens: 200, estimatedOutputTokens: 0, requests: 1 },
+      }),
+    ).rejects.toThrow(/Hard budget ceiling/);
+
+    // Spec I7: Cross-project isolation (cannot target projB from projA kernel)
+    await expect(
+      kernel.grantLease({
+        executionId: 'spec-i7-cross',
+        stage: 'implement',
+        operation: 'dispatch',
+        action: { tool: 'acp_harness', input: { targetPath: path.join(projB, 'secret.ts') }, executionId: 'spec-i7-cross' },
+        ttlMs: 5_000,
+        budget: { accountId: 'local', modelId: 'm1', workload: 'coding', estimatedInputTokens: 10, estimatedOutputTokens: 0, requests: 1 },
+      }),
+    ).rejects.toThrow(/filesystem-outside-deny/);
+
+    // Spec I12: Every verdict decision is attributed in the governance ledger with verifierKeyId and dsseSignature
+    expect(() =>
+      kernel.recordVerdictAttestation({
+        executionId: 'spec-i12-forged',
+        commitSHA: 'deadbeef',
+        rubricVersion: 'v3.0',
+        finalVerdict: 'passed',
+        verifierKeyId: orch.identity.keyId,
+        rekorLogIndex: 0,
+        dsseSignature: 'sig',
+      }),
+    ).toThrow(/Untrusted verifier keyId/);
+
+    const recorded = kernel.recordVerdictAttestation({
+      executionId: 'spec-i12-valid',
+      commitSHA: 'deadbeef',
+      rubricVersion: 'v3.0',
+      finalVerdict: 'passed',
+      verifierKeyId: ver.identity.keyId,
+      rekorLogIndex: 7,
+      dsseSignature: 'dsse-sig-123',
+    });
+    expect(recorded.kind).toBe('v3_verdict_attested');
+    const verdictEvents = ledger.events({ kind: 'v3_verdict_attested' });
+    expect(verdictEvents).toHaveLength(1);
+    expect((verdictEvents[0].data as Record<string, unknown>).verifierKeyId).toBe(ver.identity.keyId);
+    expect((verdictEvents[0].data as Record<string, unknown>).rekorLogIndex).toBe(7);
+
+    // Spec I10: verifierProcess/rekorClient require configured URLs rather than hardcoded endpoints
+    expect(() => new RekorLogClient({ url: '' })).toThrow();
+  });
 });

@@ -48,12 +48,13 @@ export interface SandboxCheckResult {
   stdout: string;
   stderr: string;
   sandboxDir: string;
+  bwrapCommand?: string;
 }
 
 export type SandboxCommandRunner = (
   check: SandboxCheckCommand,
-  context: { sandboxDir: string; env: Record<string, string> },
-) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
+  context: { sandboxDir: string; env: Record<string, string>; useBubblewrap?: boolean; requireBubblewrap?: boolean },
+) => Promise<{ exitCode: number; stdout: string; stderr: string; bwrapCommand?: string }>;
 
 export interface SWEBenchTestCase {
   name: string;
@@ -110,6 +111,10 @@ export interface VerifierProcessOptions {
   sandboxRunner?: SandboxCommandRunner;
   sandboxBaseDir?: string;
   trustedSuite?: TrustedVerifierSuite;
+  /** Wrap Linux sandbox checks in bubblewrap (`bwrap`). Defaults to true when `/usr/bin/bwrap` exists. */
+  useBubblewrap?: boolean;
+  /** Fail closed if `bwrap` is unavailable. */
+  requireBubblewrap?: boolean;
   /** Explicit in-process test harness only. Production defaults to OS identity enforcement. */
   enforceOsUser?: boolean;
 }
@@ -266,6 +271,31 @@ export function sanitizedSandboxEnv(sandboxDir: string): Record<string, string> 
   return env;
 }
 
+const BWRAP_BIN = '/usr/bin/bwrap';
+
+export function buildVerifierBwrapArgs(sandboxDir: string, command: string, args: readonly string[]): string[] {
+  return [
+    '--ro-bind', '/', '/',
+    '--dev', '/dev',
+    '--proc', '/proc',
+    '--tmpfs', '/tmp',
+    '--tmpfs', '/etc/wazir/keys',
+    '--bind', sandboxDir, sandboxDir,
+    '--chdir', sandboxDir,
+    '--unshare-user',
+    '--unshare-pid',
+    '--unshare-ipc',
+    '--unshare-uts',
+    '--unshare-net',
+    '--disable-userns',
+    '--die-with-parent',
+    '--new-session',
+    '--',
+    command,
+    ...args,
+  ];
+}
+
 const defaultSandboxRunner: SandboxCommandRunner = async (check, context) => {
   const allTokens = [check.command, ...(check.args ?? [])];
   for (const token of allTokens) {
@@ -277,14 +307,23 @@ const defaultSandboxRunner: SandboxCommandRunner = async (check, context) => {
       };
     }
   }
+  const canBwrap = process.platform === 'linux' && context.useBubblewrap !== false && existsSync(BWRAP_BIN);
+  if (context.requireBubblewrap && !canBwrap) {
+    throw new Error(`bubblewrap (${BWRAP_BIN}) is required for verifier sandbox`);
+  }
+  const execBin = canBwrap ? BWRAP_BIN : check.command;
+  const execArgs = canBwrap
+    ? buildVerifierBwrapArgs(context.sandboxDir, check.command, check.args ?? [])
+    : [...(check.args ?? [])];
+  const bwrapCommand = canBwrap ? `${BWRAP_BIN} ${execArgs.join(' ')}` : undefined;
   try {
-    const { stdout, stderr } = await execFileAsync(check.command, [...(check.args ?? [])], {
+    const { stdout, stderr } = await execFileAsync(execBin, execArgs, {
       cwd: context.sandboxDir,
       env: context.env,
       timeout: check.timeoutMs ?? 60_000,
       maxBuffer: 1024 * 1024 * 4,
     });
-    return { exitCode: 0, stdout, stderr };
+    return { exitCode: 0, stdout, stderr, bwrapCommand };
   } catch (error: unknown) {
     const err = error as { code?: number | string; stdout?: string; stderr?: string; message?: string };
     const exitCode = typeof err.code === 'number' && err.code !== 0 ? err.code : 1;
@@ -292,6 +331,7 @@ const defaultSandboxRunner: SandboxCommandRunner = async (check, context) => {
       exitCode,
       stdout: err.stdout ?? '',
       stderr: err.stderr ?? err.message ?? 'Sandbox command failed',
+      bwrapCommand,
     };
   }
 };
@@ -375,7 +415,7 @@ export class WazirVerifierProcess {
       if (tc.command) {
         const res = await runner(
           { name: tc.name, command: tc.command, args: tc.args, timeoutMs: tc.timeoutMs },
-          { sandboxDir, env },
+          { sandboxDir, env, useBubblewrap: this.#options.useBubblewrap, requireBubblewrap: this.#options.requireBubblewrap },
         );
         return { ...tc, passed: res.exitCode === 0 };
       }
@@ -386,10 +426,15 @@ export class WazirVerifierProcess {
     let executedSweBench: SWEBenchInput;
     try {
       if (request.workspaceDir) {
-        await cp(request.workspaceDir, sandboxDir, { recursive: true });
+        await cp(request.workspaceDir, sandboxDir, { recursive: true, verbatimSymlinks: true });
       }
       for (const check of checksToRun) {
-        const res = await runner(check, { sandboxDir, env });
+        const res = await runner(check, {
+          sandboxDir,
+          env,
+          useBubblewrap: this.#options.useBubblewrap,
+          requireBubblewrap: this.#options.requireBubblewrap,
+        });
         sandboxChecks.push({
           name: check.name,
           passed: res.exitCode === 0,
@@ -397,6 +442,7 @@ export class WazirVerifierProcess {
           stdout: res.stdout,
           stderr: res.stderr,
           sandboxDir,
+          bwrapCommand: res.bwrapCommand,
         });
       }
       const failToPass = await Promise.all(sourceSweBench.FAIL_TO_PASS.map(evaluateSweCase));

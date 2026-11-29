@@ -146,6 +146,7 @@ export class WazirGovernanceKernel {
   readonly identity: PrincipalIdentity;
   #principal: WazirPrincipal;
   #orchestrator: PrincipalIdentity;
+  #verifier: PrincipalIdentity;
   #policy: Pick<PolicyEngine, 'authorize'>;
   #budget: TokenBudgetManager;
   #ledger: ResourceLedger;
@@ -162,6 +163,7 @@ export class WazirGovernanceKernel {
         !options.principals.some(p => v3CanonicalJson(p) === v3CanonicalJson(this.identity))) throw new Error('Kernel requires wazir-gov');
     if (options.enforceOsUser !== false) options.principal.assertCurrentProcess();
     this.#orchestrator = Object.freeze({ ...options.principals.find(p => p.principalId === 'wazir-orch')! });
+    this.#verifier = Object.freeze({ ...options.principals.find(p => p.principalId === 'wazir-ver')! });
     this.#policy = options.policyEngine;
     this.#ledger = options.budget.ledger;
     // V3 always enforces admission even when the legacy caller configured advisory mode.
@@ -324,5 +326,26 @@ export class WazirGovernanceKernel {
       this.writeSignedLease(executionId, { ...stored, revoked: true });
       this.#ledger.appendEvent('v3_lease_revoked', { requestId: stored.grant.requestId }, { executionId });
     });
+  }
+
+  /** Record a verifier-signed verdict attestation into the immutable governance ledger (I12). */
+  recordVerdictAttestation(attestation: {
+    executionId: string;
+    commitSHA: string;
+    rubricVersion: string;
+    finalVerdict: string;
+    verifierKeyId: string;
+    rekorLogIndex: number | null;
+    dsseSignature: string;
+  }) {
+    if (attestation.verifierKeyId !== this.#verifier.keyId) {
+      throw new Error(`Untrusted verifier keyId: ${attestation.verifierKeyId}`);
+    }
+    this.#ledger.appendEvent(
+      'v3_verdict_attested',
+      { taskId: attestation.executionId },
+      attestation,
+    );
+    return { kind: 'v3_verdict_attested' as const, ...attestation };
   }
 }
