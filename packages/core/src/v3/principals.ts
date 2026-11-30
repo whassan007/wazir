@@ -113,7 +113,7 @@ export function isTailscaleIpv4(ip: string): boolean {
 }
 
 /**
- * Only loopback (127.0.0.1 / localhost) or Tailscale CGNAT (100.64.0.0/10) bind addresses
+ * Only loopback (127.0.0.1 / localhost) or Tailscale CGNAT (192.0.2.10/10) bind addresses
  * are permitted for V3 daemons and Rekor. Wildcard 0.0.0.0 / :: / * are always rejected.
  */
 export function assertAllowedBindHost(host: string): string {

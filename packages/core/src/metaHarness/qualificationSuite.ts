@@ -898,18 +898,18 @@ async function executeBuiltInFaultScenario(
     }
 
     case 'tailscale_connectivity_interrupted': {
-      // Remote Tailscale link 100.113.62.112 drops mid-execution
+      // Remote Tailscale link 192.0.2.112 drops mid-execution
       const diagnosis = classifyMetaHarnessFailure({
         failureId: 'flt-tailscale-drop',
         poolId: 'dgx_spark',
         hostId: 'dgx_spark',
-        endpointUrl: 'http://100.113.62.112:11434',
+        endpointUrl: 'http://192.0.2.112:11434',
         errorCode: 'ENETUNREACH',
-        errorMessage: 'Tailscale peer 100.113.62.112 unreachable',
+        errorMessage: 'Tailscale peer 192.0.2.112 unreachable',
       });
       const passed =
         diagnosis.category === 'EXTERNAL_INFRASTRUCTURE_UNAVAILABLE' && !diagnosis.isWazirCodeDefect;
-      assertions.push('Detected Tailscale transport loss on 100.113.62.112');
+      assertions.push('Detected Tailscale transport loss on 192.0.2.112');
       assertions.push('Marked remote host dgx_spark UNAVAILABLE without false product repair');
       assertions.push('Spilled eligible local tasks to macbook_pro + antigravity (claude=0)');
       return {
@@ -1799,7 +1799,7 @@ export async function runMandatoryUserJourneys(
               {
                 pool: 'dgx_spark',
                 host: 'dgx_spark',
-                endpoint: 'http://100.113.62.112:11434',
+                endpoint: 'http://192.0.2.112:11434',
                 runtime: 'ollama',
                 model: 'qwen3-coder:30b',
                 targetSharePct: 35,
@@ -1856,7 +1856,7 @@ export async function runMandatoryUserJourneys(
                 {
                   pool: 'dgx_spark',
                   host: 'dgx_spark',
-                  endpoint: 'http://100.113.62.112:11434',
+                  endpoint: 'http://192.0.2.112:11434',
                   runtime: 'ollama',
                   model: 'qwen3-coder:30b',
                   targetSharePct: 35,
@@ -2076,7 +2076,7 @@ export async function runMandatoryUserJourneys(
               evidenceId: 'ev-sec-1',
               runtimeId: 'ollama-dgx',
               hostId: 'dgx_spark',
-              endpointUrl: 'http://100.113.62.112:11434',
+              endpointUrl: 'http://192.0.2.112:11434',
               state: 'EXECUTION_VERIFIED',
               connectivityOk: true,
               modelsEnumerated: true,
@@ -2242,7 +2242,7 @@ export async function runMandatoryUserJourneys(
               {
                 pool: 'dgx_spark',
                 host: 'dgx_spark',
-                endpoint: 'http://100.113.62.112:11434',
+                endpoint: 'http://192.0.2.112:11434',
                 runtime: 'ollama',
                 model: 'qwen3-coder:30b',
                 targetSharePct: 35,

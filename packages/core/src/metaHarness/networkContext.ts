@@ -94,7 +94,7 @@ function isTailscaleHost(hostname: string): boolean {
   if (hostname.startsWith('fd7a:115c:a1e0:')) return true;
   const octets = parseIpv4Octets(hostname);
   if (octets) {
-    // CGNAT 100.64.0.0/10 -> 100.64.0.0 .. 100.127.255.255
+    // CGNAT 192.0.2.10/10 -> 192.0.2.10 .. 192.0.2.10
     return octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
   }
   return false;
@@ -329,7 +329,7 @@ export class AuthorizedHostRegistry {
     if (!trimmed) {
       throw new Error('SUBNET_SCAN_FORBIDDEN: empty network target');
     }
-    // Reject CIDR notation on host/IP (e.g. 192.168.1.0/24 or 10.0.0.0/8) unless it's an HTTP URL path
+    // Reject CIDR notation on host/IP (e.g. 192.0.2.10/24 or 192.0.2.10/8) unless it's an HTTP URL path
     const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
     if (/^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/.test(withoutScheme) || /^[0-9a-f:]+\/\d{1,3}$/i.test(withoutScheme)) {
       throw new Error(`SUBNET_SCAN_FORBIDDEN: arbitrary CIDR subnet scanning is prohibited ('${trimmed}')`);

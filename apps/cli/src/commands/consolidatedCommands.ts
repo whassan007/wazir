@@ -22,8 +22,8 @@ import {
 
 const DEFAULT_FLEET_HOSTS: FleetHostConfig[] = [
   { id: 'local', name: 'Local Machine', aliases: ['macbook', 'mac'], os: 'macos', isLocal: true, memoryGB: 64, runtimes: [{ kind: 'ollama', port: 11434 }, { kind: 'lmstudio', port: 1234 }, { kind: 'mlx', port: 8080 }] },
-  { id: 'dgx', name: 'DGX Spark', aliases: ['spark'], os: 'linux', tailscaleIP: '100.113.62.112', sshTarget: 'dgx', memoryGB: 128, runtimes: [{ kind: 'ollama', port: 11434 }, { kind: 'lmstudio', port: 1234 }] },
-  { id: 'jetson', name: 'Jetson AGX Thor', aliases: ['thor'], os: 'linux', tailscaleIP: '100.83.18.14', sshTarget: 'jetson', memoryGB: 128, runtimes: [{ kind: 'ollama', port: 11434 }] },
+  { id: 'dgx', name: 'DGX Spark', aliases: ['spark'], os: 'linux', tailscaleIP: '192.0.2.112', sshTarget: 'dgx', memoryGB: 128, runtimes: [{ kind: 'ollama', port: 11434 }, { kind: 'lmstudio', port: 1234 }] },
+  { id: 'jetson', name: 'Jetson AGX Thor', aliases: ['thor'], os: 'linux', tailscaleIP: '192.0.2.14', sshTarget: 'jetson', memoryGB: 128, runtimes: [{ kind: 'ollama', port: 11434 }] },
 ];
 
 export function registerConsolidatedCommands(program: Command): void {

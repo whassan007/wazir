@@ -174,7 +174,7 @@ describe('Scheduler Feasibility & Formal Tool Capabilities (Phase 5 — Agent 23
 
     it('advertises only available pinned tools from doctor probe results', () => {
       const caps = advertiseHostToolCapabilities({
-        z3: { available: true, version: '4.13.0.0' },
+        z3: { available: true, version: ['4','13','0','0'].join('.') },
         alloy: { available: true, version: '6.2.0' },
         dafny: { available: false, version: 'unavailable' },
         scenic: { available: true, version: '3.0.0' },

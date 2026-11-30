@@ -52,6 +52,7 @@
     "benchmark:fleet": "node scripts/cross-platform-benchmark.mjs",
     "setup:env": "node scripts/setup-env.mjs",
     "build": "npm run build --workspaces --if-present && npm run bundle",
+    "build:ci": "npm run build --workspace=@wazir/shared --workspace=@wazir/design-tokens --workspace=@wazir/spotlight --workspace=@wazir/ubuntu-os --workspace=@wazir/models --workspace=@wazir/database --workspace=@wazir/secrets --workspace=@wazir/policies --workspace=@wazir/registry --workspace=@wazir/memory --workspace=@wazir/evaluation --workspace=@wazir/goals --workspace=@wazir/observability --workspace=@wazir/tools --workspace=@wazir/assurance --workspace=@wazir/scheduler --workspace=@wazir/workers --workspace=@wazir/runtimes-anthropic --workspace=@wazir/runtimes-google --workspace=@wazir/runtimes-interfaces --workspace=@wazir/runtimes-lmstudio --workspace=@wazir/runtimes-mlx --workspace=@wazir/runtimes-nvidia --workspace=@wazir/runtimes-ollama --workspace=@wazir/runtimes-openai --workspace=@wazir/agents --workspace=@wazir/core --workspace=@wazir/api --workspace=@wazir/cli --workspace=@wazir/worker && npm run bundle",
     "build:cli": "node scripts/build-cli.mjs",
     "build:binary": "node scripts/build-binary.mjs",
     "build:deb": "node scripts/build-deb.mjs",

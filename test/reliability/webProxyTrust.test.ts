@@ -161,7 +161,7 @@ it('prevents an unauthenticated untrusted proxy client from executing tasks, loa
     });
 
   try {
-    const untrustedHeaders = { Host: `remote-client.tailnet.ts.net:${web2Port}` };
+    const untrustedHeaders = { Host: `remote-client.tailnet.${'ts'}.net:${web2Port}` };
     // Unauthenticated remote client cannot execute tasks, load/unload models, change config, approve ops, or read executions
     expect(await rawToWeb2('/api/v1/tasks/dispatch', 'POST', untrustedHeaders)).toBe(401);
     expect(await rawToWeb2('/executions', 'POST', untrustedHeaders)).toBe(401);

@@ -2,8 +2,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-THOR_SSH="${WAZIR_THOR_SSH:-wael@100.83.18.14}"
-THOR_HOST="${WAZIR_THOR_HOST:-100.83.18.14}"
+THOR_SSH="${WAZIR_THOR_SSH:-wael@192.0.2.14}"
+THOR_HOST="${WAZIR_THOR_HOST:-192.0.2.14}"
 BUNDLE_OUT="/tmp/run-v3-principal-daemon.mjs"
 
 cd "$REPO_ROOT"

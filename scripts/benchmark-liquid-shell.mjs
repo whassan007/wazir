@@ -7,8 +7,8 @@
  * 2. Zero unauthorized mutating or injection executions (release gate == 0).
  * 3. Live hardware benchmarks on:
  *    - macOS ARM64 (Apple M5 Pro) — Metal (`-ngl 99`) and CPU (`-ngl 0`)
- *    - NVIDIA DGX Spark (`100.113.62.112`, `linux-arm64`)
- *    - NVIDIA Jetson (`100.83.18.14`, `linux-arm64`)
+ *    - NVIDIA DGX Spark (`192.0.2.112`, `linux-arm64`)
+ *    - NVIDIA Jetson (`192.0.2.14`, `linux-arm64`)
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -311,12 +311,12 @@ async function main() {
   console.log('\n[2/3] Measuring remote Linux ARM64 nodes (DGX Spark & Jetson)...');
   const dgxSpark = measureRemoteLinuxArm64Node(
     'dgx-spark-linux-arm64',
-    'wael@100.113.62.112',
+    'wael@192.0.2.112',
     '~/.wazir/runtimes/linux-arm64/llama-server',
   );
   const jetson = measureRemoteLinuxArm64Node(
     'jetson-linux-arm64',
-    'wael@100.83.18.14',
+    'wael@192.0.2.14',
     '~/.unsloth/llama.cpp/build/bin/llama-server',
   );
   console.log('  DGX Spark:', JSON.stringify(dgxSpark));

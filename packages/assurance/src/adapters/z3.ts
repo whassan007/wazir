@@ -31,7 +31,7 @@ export function resolveZ3Python(config: Z3AdapterConfig = {}): string {
       directory = parent;
     }
   }
-  return '/Users/wael/Code/Wazir/tools/z3-venv/bin/python3';
+  return resolve(__dirname, '../../../../tools/z3-venv/bin/python3');
 }
 
 // SMT artifacts contain declarations only. Assertions come from the independently

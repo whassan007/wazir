@@ -590,7 +590,7 @@ describe('Mission Control projection & Phase 4 validation suite', () => {
 
     // 7. Unicode rendering safety in header
     const unicodeHeader = missionHeader(
-      '/Users/wael/Code/Wazir-🚀-日本語',
+      '/Users/user/Code/Wazir-🚀-日本語',
       'fleet',
       100,
       {

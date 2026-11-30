@@ -176,7 +176,7 @@ describe('Wazir Unified Brand Identity & Asset Pipeline', () => {
 describe('Wazir Terminal Logo & Startup Banner Adaptation', () => {
   const sampleStatus = {
     version: '0.1.68',
-    workspace: '/Users/wael/Code/Wazir',
+    workspace: '/Users/user/Code/Wazir',
     runtimeConnected: true,
     runtimeLabel: 'ollama',
     modelsAvailable: 3,

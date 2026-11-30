@@ -1,0 +1,44 @@
+[
+  {
+    "id": "tests/live/realWorldAcceptance.test.ts > Codex Task 1: Production-Realistic End-to-End User Journeys > Journey 1: First installation, initialization and launch in pristine isolated environment",
+    "platform": "all",
+    "error": "AssertionError: first-run isolated HOME bootstrap output mismatch",
+    "suspectedCause": "Legacy CLI first-run bootstrap expectation mismatch in isolated temp HOME without pre-seeded provider catalog",
+    "reason": "Legacy CLI first-run bootstrap expectation mismatch in isolated temp HOME without pre-seeded provider catalog",
+    "issue": "https://github.com/whassan007/wazir/issues/22",
+    "since": "dd0bfa93a037a722f7302bb75ee0a0dada8ee138",
+    "reviewBy": "2026-12-31"
+  },
+  {
+    "id": "tests/live/realWorldAcceptance.test.ts > Codex Task 1: Production-Realistic End-to-End User Journeys > Journey 4: Driving `wa chat` using real pseudo-terminal with simulated keyboard inputs",
+    "platform": "all",
+    "error": "AssertionError: PTY chat loop framing mismatch",
+    "suspectedCause": "Legacy interactive PTY chat loop expectation depends on legacy TUI prompt framing",
+    "reason": "Legacy interactive PTY chat loop expectation depends on legacy TUI prompt framing",
+    "issue": "https://github.com/whassan007/wazir/issues/22",
+    "since": "dd0bfa93a037a722f7302bb75ee0a0dada8ee138",
+    "reviewBy": "2026-12-31"
+  },
+  {
+    "id": "apps/cli/tests/sessionEof.test.ts > Section 14: `wa chat` session exit — stdin EOF & dead terminal (regression) > piped stdin (no TTY) > renders shell output, missing-model warning, and prompt failure in non-TTY piped mode",
+    "platform": "darwin",
+    "platforms": ["darwin"],
+    "error": "AssertionError: piped stdin output mismatch on macOS",
+    "suspectedCause": "Legacy wa chat non-TTY piped output formatting regression from pre-v3.1 CLI refactor (fails on macOS)",
+    "reason": "Legacy wa chat non-TTY piped output formatting regression from pre-v3.1 CLI refactor (fails on macOS)",
+    "issue": "https://github.com/whassan007/wazir/issues/22",
+    "since": "dd0bfa93a037a722f7302bb75ee0a0dada8ee138",
+    "reviewBy": "2026-12-31"
+  },
+  {
+    "id": "apps/cli/tests/sessionEof.test.ts > Section 14: `wa chat` session exit — stdin EOF & dead terminal (regression) > real TTY (PTY) > executes !pwd, !ls -la, /sh echo WAZIR_OK, failing shell command, and natural-language prompt without models in a real PTY without terminating early",
+    "platform": "darwin",
+    "platforms": ["darwin"],
+    "error": "AssertionError: PTY session exit timing mismatch on macOS",
+    "suspectedCause": "Legacy wa chat PTY interactive session exit regression from pre-v3.1 CLI refactor (fails on macOS)",
+    "reason": "Legacy wa chat PTY interactive session exit regression from pre-v3.1 CLI refactor (fails on macOS)",
+    "issue": "https://github.com/whassan007/wazir/issues/22",
+    "since": "dd0bfa93a037a722f7302bb75ee0a0dada8ee138",
+    "reviewBy": "2026-12-31"
+  }
+]

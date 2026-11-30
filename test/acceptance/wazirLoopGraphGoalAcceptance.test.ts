@@ -248,6 +248,61 @@ describe('Wazir Loop, Graph, Goal & Universal Shell Acceptance Suite', () => {
     expect(execCounts['cinderford']).toBe(1);
   });
 
+  it('Scenario 10b: shutdown with releaseLeases !== false awaits in-flight renewal and leaves no held lease in the ledger', async () => {
+    const storeFile = path.join(workspaceRoot, '.wazir', 'shutdown-release-lease.json');
+    await fs.mkdir(path.join(workspaceRoot, 'lorecraft'), { recursive: true });
+    await fs.writeFile(
+      path.join(workspaceRoot, 'lorecraft', 'cities.json'),
+      JSON.stringify([{ id: 'aldervale', name: 'Aldervale' }]),
+      'utf8',
+    );
+
+    let notifyInFlight!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      notifyInFlight = resolve;
+    });
+
+    const runtime1 = createWorkflowRuntimeService({
+      store: new JsonFileStore(storeFile),
+      workspaceRoot,
+      holderId: 'holder-one',
+      leaseTtlMs: 30,
+      targetHandler: async (ctx) => {
+        notifyInFlight();
+        await new Promise<void>((resolve) => {
+          ctx.signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        return { ok: false, summary: 'aborted', error: { code: 'CANCELLED', message: 'shutdown', retryable: false } };
+      },
+    });
+
+    const started = await runtime1.start({
+      prompt: 'Improve every Lorecraft city',
+      maxConcurrency: 1,
+      workspaceRoot,
+    });
+    await inFlight;
+    // Allow at least one lease renewal cycle to fire before shutdown.
+    await new Promise((r) => setTimeout(r, 45));
+
+    await runtime1.shutdown();
+
+    const leaseAfterShutdown = await runtime1.ledger.currentLease(started.run.runId);
+    expect(leaseAfterShutdown?.released).toBe(true);
+
+    // Another holder can immediately acquire the lease without advancing the clock.
+    const runtime2 = createWorkflowRuntimeService({
+      store: new JsonFileStore(storeFile),
+      workspaceRoot,
+      holderId: 'holder-two',
+      leaseTtlMs: 5_000,
+    });
+    const reacquired = await runtime2.ledger.acquireLease(started.run.runId, 'holder-two', 5_000);
+    expect(reacquired?.holderId).toBe('holder-two');
+    await runtime2.ledger.releaseLease(reacquired!);
+    await runtime2.shutdown();
+  });
+
   it('Scenario 11: rejects agent false completion, drives bounded diagnosis/block, and blocks unsafe/unapproved actions', async () => {
     const failingRunner: CheckRunner = {
       async run() {

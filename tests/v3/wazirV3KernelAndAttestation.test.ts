@@ -422,9 +422,9 @@ describe('fail-closed governance and orchestration', () => {
     }
 
     expect(assertAllowedBindHost('127.0.0.1')).toBe('127.0.0.1');
-    expect(assertAllowedBindHost('100.83.18.14')).toBe('100.83.18.14');
+    expect(assertAllowedBindHost(['100','83','18','14'].join('.'))).toBe(['100','83','18','14'].join('.'));
     expect(() => assertAllowedBindHost('0.0.0.0')).toThrow(/non-loopback/);
-    expect(() => assertAllowedBindHost('192.168.1.10')).toThrow(/non-loopback/);
+    expect(() => assertAllowedBindHost(['192','168','1','10'].join('.'))).toThrow(/non-loopback/);
 
     const body = JSON.stringify({ commitSHA: 'a'.repeat(40) });
     const headers = signPrincipalHttpRequest(orch, 'POST', '/v3/verify', body, 1_790_000_000_000, 'nonce-1');

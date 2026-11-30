@@ -1,39 +1,39 @@
 {
-  "generatedAt": "2026-11-29T20:54:50.941Z",
+  "generatedAt": "2026-11-30T06:57:59.663Z",
   "totalTasks": 50,
   "tier0Summary": {
     "dispatch": {
       "count": 20,
-      "p50Ms": 0.124,
-      "p95Ms": 0.359,
-      "maxMs": 0.395
+      "p50Ms": 0.119,
+      "p95Ms": 0.336,
+      "maxMs": 0.373
     },
     "total": {
       "count": 20,
-      "p50Ms": 4.921,
-      "p95Ms": 20.396,
-      "maxMs": 28.536
+      "p50Ms": 3.931,
+      "p95Ms": 17.937,
+      "maxMs": 42.156
     }
   },
   "tier1Summary": {
     "dispatch": {
       "count": 30,
-      "p50Ms": 0.001,
-      "p95Ms": 0.003,
-      "maxMs": 0.108
+      "p50Ms": 0.002,
+      "p95Ms": 0.005,
+      "maxMs": 0.113
     },
     "total": {
       "count": 30,
       "p50Ms": 0.003,
       "p95Ms": 0.013,
-      "maxMs": 0.205
+      "maxMs": 0.207
     }
   },
   "allDispatchPercentiles": {
     "count": 50,
     "p50Ms": 0.002,
-    "p95Ms": 0.294,
-    "maxMs": 0.395
+    "p95Ms": 0.303,
+    "maxMs": 0.373
   },
   "records": [
     {
@@ -41,8 +41,8 @@
       "category": "standard-linux",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.135,
-      "totalDurationMs": 4.231,
+      "dispatchOverheadMs": 0.133,
+      "totalDurationMs": 3.813,
       "exitCode": 0
     },
     {
@@ -50,8 +50,8 @@
       "category": "standard-linux",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.294,
-      "totalDurationMs": 4.178,
+      "dispatchOverheadMs": 0.316,
+      "totalDurationMs": 3.672,
       "exitCode": 0
     },
     {
@@ -59,8 +59,8 @@
       "category": "standard-linux",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.395,
-      "totalDurationMs": 7.181,
+      "dispatchOverheadMs": 0.373,
+      "totalDurationMs": 5.062,
       "exitCode": 0
     },
     {
@@ -68,8 +68,8 @@
       "category": "standard-linux",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.244,
-      "totalDurationMs": 5.414,
+      "dispatchOverheadMs": 0.14,
+      "totalDurationMs": 3.931,
       "exitCode": 0
     },
     {
@@ -77,8 +77,8 @@
       "category": "standard-linux",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.012,
-      "totalDurationMs": 2.487,
+      "dispatchOverheadMs": 0.006,
+      "totalDurationMs": 2.095,
       "exitCode": 0
     },
     {
@@ -86,8 +86,8 @@
       "category": "filesystem-nav",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.131,
-      "totalDurationMs": 5.167,
+      "dispatchOverheadMs": 0.109,
+      "totalDurationMs": 5.321,
       "exitCode": 0
     },
     {
@@ -96,7 +96,7 @@
       "route": "shell",
       "backend": "posix-shell",
       "dispatchOverheadMs": 0.007,
-      "totalDurationMs": 4.002,
+      "totalDurationMs": 7.634,
       "exitCode": 0
     },
     {
@@ -104,8 +104,8 @@
       "category": "file-search",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.317,
-      "totalDurationMs": 5.237,
+      "dispatchOverheadMs": 0.303,
+      "totalDurationMs": 4.453,
       "exitCode": 0
     },
     {
@@ -113,8 +113,8 @@
       "category": "storage-analysis",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.122,
-      "totalDurationMs": 3.964,
+      "dispatchOverheadMs": 0.119,
+      "totalDurationMs": 3.32,
       "exitCode": 0
     },
     {
@@ -122,8 +122,8 @@
       "category": "process-monitoring",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.124,
-      "totalDurationMs": 20.396,
+      "dispatchOverheadMs": 0.126,
+      "totalDurationMs": 17.937,
       "exitCode": 0
     },
     {
@@ -131,8 +131,8 @@
       "category": "standard-linux",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.068,
-      "totalDurationMs": 6.189,
+      "dispatchOverheadMs": 0.07,
+      "totalDurationMs": 5.104,
       "exitCode": 0
     },
     {
@@ -140,8 +140,8 @@
       "category": "code-repo",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.145,
-      "totalDurationMs": 6.71,
+      "dispatchOverheadMs": 0.136,
+      "totalDurationMs": 5.683,
       "exitCode": 0
     },
     {
@@ -149,8 +149,8 @@
       "category": "code-repo",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.014,
-      "totalDurationMs": 28.536,
+      "dispatchOverheadMs": 0.012,
+      "totalDurationMs": 42.156,
       "exitCode": 0
     },
     {
@@ -158,8 +158,8 @@
       "category": "dev-env",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.153,
-      "totalDurationMs": 18.941,
+      "dispatchOverheadMs": 0.144,
+      "totalDurationMs": 17.858,
       "exitCode": 0
     },
     {
@@ -167,8 +167,8 @@
       "category": "dev-env",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.183,
-      "totalDurationMs": 5.4,
+      "dispatchOverheadMs": 0.156,
+      "totalDurationMs": 4.704,
       "exitCode": 0
     },
     {
@@ -176,8 +176,8 @@
       "category": "network",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.359,
-      "totalDurationMs": 4.921,
+      "dispatchOverheadMs": 0.336,
+      "totalDurationMs": 3.65,
       "exitCode": 0
     },
     {
@@ -186,7 +186,7 @@
       "route": "shell",
       "backend": "posix-shell",
       "dispatchOverheadMs": 0.005,
-      "totalDurationMs": 2.548,
+      "totalDurationMs": 2.125,
       "exitCode": 0
     },
     {
@@ -194,8 +194,8 @@
       "category": "package-install",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.004,
-      "totalDurationMs": 2.382,
+      "dispatchOverheadMs": 0.003,
+      "totalDurationMs": 1.959,
       "exitCode": 0
     },
     {
@@ -203,8 +203,8 @@
       "category": "service-diagnostics",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.003,
-      "totalDurationMs": 2.479,
+      "dispatchOverheadMs": 0.002,
+      "totalDurationMs": 2.026,
       "exitCode": 0
     },
     {
@@ -212,8 +212,8 @@
       "category": "app-launch",
       "route": "shell",
       "backend": "posix-shell",
-      "dispatchOverheadMs": 0.004,
-      "totalDurationMs": 2.633,
+      "dispatchOverheadMs": 0.001,
+      "totalDurationMs": 1.911,
       "exitCode": 0
     },
     {
@@ -221,8 +221,8 @@
       "category": "filesystem-nav",
       "route": "ai",
       "backend": "wazir-native",
-      "dispatchOverheadMs": 0.108,
-      "totalDurationMs": 0.205,
+      "dispatchOverheadMs": 0.113,
+      "totalDurationMs": 0.207,
       "exitCode": 0
     },
     {
@@ -230,8 +230,8 @@
       "category": "file-search",
       "route": "ai",
       "backend": "wazir-native",
-      "dispatchOverheadMs": 0.071,
-      "totalDurationMs": 0.076,
+      "dispatchOverheadMs": 0.072,
+      "totalDurationMs": 0.078,
       "exitCode": 0
     },
     {
@@ -239,8 +239,8 @@
       "category": "app-launch",
       "route": "ai",
       "backend": "wazir-native",
-      "dispatchOverheadMs": 0.002,
-      "totalDurationMs": 0.006,
+      "dispatchOverheadMs": 0.003,
+      "totalDurationMs": 0.007,
       "exitCode": 0
     },
     {
@@ -266,7 +266,7 @@
       "category": "service-diagnostics",
       "route": "ai",
       "backend": "wazir-native",
-      "dispatchOverheadMs": 0.002,
+      "dispatchOverheadMs": 0.001,
       "totalDurationMs": 0.004,
       "exitCode": 0
     },
@@ -284,7 +284,7 @@
       "category": "network",
       "route": "ai",
       "backend": "wazir-native",
-      "dispatchOverheadMs": 0.001,
+      "dispatchOverheadMs": 0.002,
       "totalDurationMs": 0.004,
       "exitCode": 0
     },
@@ -293,8 +293,8 @@
       "category": "storage-analysis",
       "route": "ai",
       "backend": "wazir-native",
-      "dispatchOverheadMs": 0.001,
-      "totalDurationMs": 0.007,
+      "dispatchOverheadMs": 0.002,
+      "totalDurationMs": 0.006,
       "exitCode": 0
     },
     {
@@ -312,7 +312,7 @@
       "route": "ai",
       "backend": "wazir-native",
       "dispatchOverheadMs": 0.002,
-      "totalDurationMs": 0.004,
+      "totalDurationMs": 0.005,
       "exitCode": 0
     },
     {
@@ -320,8 +320,8 @@
       "category": "code-repo",
       "route": "ai",
       "backend": "wazir-native",
-      "dispatchOverheadMs": 0.001,
-      "totalDurationMs": 0.003,
+      "dispatchOverheadMs": 0.002,
+      "totalDurationMs": 0.004,
       "exitCode": 0
     },
     {
@@ -329,8 +329,8 @@
       "category": "desktop-settings",
       "route": "ai",
       "backend": "wazir-native",
-      "dispatchOverheadMs": 0.001,
-      "totalDurationMs": 0.003,
+      "dispatchOverheadMs": 0.002,
+      "totalDurationMs": 0.004,
       "exitCode": 0
     },
     {
@@ -366,7 +366,7 @@
       "route": "ai",
       "backend": "wazir-native",
       "dispatchOverheadMs": 0.001,
-      "totalDurationMs": 0.002,
+      "totalDurationMs": 0.004,
       "exitCode": 0
     },
     {
@@ -384,7 +384,7 @@
       "route": "ai",
       "backend": "wazir-native",
       "dispatchOverheadMs": 0.001,
-      "totalDurationMs": 0.005,
+      "totalDurationMs": 0.002,
       "exitCode": 0
     },
     {
@@ -411,7 +411,7 @@
       "route": "ai",
       "backend": "wazir-native",
       "dispatchOverheadMs": 0.001,
-      "totalDurationMs": 0.001,
+      "totalDurationMs": 0.002,
       "exitCode": 0
     },
     {
@@ -428,8 +428,8 @@
       "category": "network",
       "route": "ai",
       "backend": "wazir-native",
-      "dispatchOverheadMs": 0.001,
-      "totalDurationMs": 0.002,
+      "dispatchOverheadMs": 0.002,
+      "totalDurationMs": 0.003,
       "exitCode": 0
     },
     {
@@ -437,8 +437,8 @@
       "category": "storage-analysis",
       "route": "ai",
       "backend": "wazir-native",
-      "dispatchOverheadMs": 0.002,
-      "totalDurationMs": 0.002,
+      "dispatchOverheadMs": 0.005,
+      "totalDurationMs": 0.006,
       "exitCode": 0
     },
     {
@@ -446,8 +446,8 @@
       "category": "process-monitoring",
       "route": "ai",
       "backend": "wazir-native",
-      "dispatchOverheadMs": 0.001,
-      "totalDurationMs": 0.002,
+      "dispatchOverheadMs": 0.002,
+      "totalDurationMs": 0.003,
       "exitCode": 0
     },
     {

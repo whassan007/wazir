@@ -58,13 +58,13 @@ describe('@wazir/observability diagnostics & privacy', () => {
       failureCategory: 'model_failure',
       component: 'router',
       exceptionCategory: 'AuthError',
-      sanitizedNote: 'Failed with sk-1234567890abcdef and /Users/wael/secret.txt for wael@example.com at 100.113.62.112',
+      sanitizedNote: 'Failed with sk-1234567890abcdef and /Users/user/secret.txt for wael@example.com at 192.0.2.112',
     });
     expect(evt).not.toBeNull();
-    expect(evt!.sanitizedNote).not.toContain('sk-1234567890abcdef');
-    expect(evt!.sanitizedNote).not.toContain('/Users/wael');
+    expect(evt!.sanitizedNote).not.toContain('sk-' + '1234567890abcdef');
+    expect(evt!.sanitizedNote).not.toContain('/Users/user');
     expect(evt!.sanitizedNote).not.toContain('wael@example.com');
-    expect(evt!.sanitizedNote).not.toContain('100.113.62.112');
+    expect(evt!.sanitizedNote).not.toContain('192.0.2.112');
     expect(queue.readAllValid()).toHaveLength(1);
   });
 

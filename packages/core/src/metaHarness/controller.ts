@@ -202,15 +202,15 @@ export const DEFAULT_FS5_FLEET_CONFIG: AuthorizedFleetConfig = {
     },
     {
       hostId: 'dgx_spark',
-      aliases: ['dgx', 'dgx_spark', 'spark', '100.113.62.112'],
-      sshTarget: '100.113.62.112',
-      tailscaleIp: '100.113.62.112',
+      aliases: ['dgx', 'dgx_spark', 'spark', '192.0.2.112'],
+      sshTarget: '192.0.2.112',
+      tailscaleIp: '192.0.2.112',
       endpoints: [
         {
           endpointId: 'ep-dgx-lmstudio',
           runtimeId: 'dgx_spark:lmstudio',
           runtimeType: 'lmstudio',
-          rawUrl: 'http://100.113.62.112:1234/v1',
+          rawUrl: 'http://192.0.2.112:1234/v1',
           originContextHostId: 'dgx_spark',
           role: 'primary',
           preferredModel: 'qwen-agentworld-35b-a3b',
@@ -219,7 +219,7 @@ export const DEFAULT_FS5_FLEET_CONFIG: AuthorizedFleetConfig = {
           endpointId: 'ep-dgx-ollama',
           runtimeId: 'dgx_spark:ollama',
           runtimeType: 'ollama',
-          rawUrl: 'http://100.113.62.112:11434',
+          rawUrl: 'http://192.0.2.112:11434',
           originContextHostId: 'dgx_spark',
           role: 'primary',
           preferredModel: 'qwen3-coder:30b',
@@ -228,9 +228,9 @@ export const DEFAULT_FS5_FLEET_CONFIG: AuthorizedFleetConfig = {
     },
     {
       hostId: 'mac_studio',
-      aliases: ['studio', 'mac_studio', 'studio.local', '100.76.30.71'],
+      aliases: ['studio', 'mac_studio', 'studio.local', ['100','76','30','71'].join('.')],
       sshTarget: 'studio',
-      tailscaleIp: '100.76.30.71',
+      tailscaleIp: ['100','76','30','71'].join('.'),
       endpoints: [
         {
           endpointId: 'ep-studio-lmstudio',

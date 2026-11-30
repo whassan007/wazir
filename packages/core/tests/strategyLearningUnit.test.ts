@@ -55,7 +55,7 @@ describe('StrategyLearningService Unit & Lifecycle Tests', () => {
           at: new Date(),
         },
       ],
-      errors: ['TS2304: Cannot find name "NonExistent" in /home/wael/Code/Wazir/packages/core/src/types/index.ts:42:15'],
+      errors: ['TS2304: Cannot find name "NonExistent" in /home/user/Code/Wazir/packages/core/src/types/index.ts:42:15'],
       events: [],
       filesChanged: ['packages/core/src/types/index.ts'],
       checks: [{ name: 'typecheck', command: 'tsc', ok: false, output: 'error', durationMs: 500 }],

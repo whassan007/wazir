@@ -10,7 +10,7 @@ final class PairingUriParserTests: XCTestCase {
         XCTAssertEqual(parsed.sessionId, "pair-123456")
         XCTAssertEqual(parsed.pairingSecret, validSecret)
         XCTAssertEqual(parsed.controllerName, "My Mac")
-        XCTAssertEqual(parsed.controllerUrl, "https://10.0.0.5:8443")
+        XCTAssertEqual(parsed.controllerUrl, "https://192.0.2.10:8443")
         XCTAssertEqual(parsed.tlsCertFingerprint, "SHA256:AA:BB")
         XCTAssertEqual(parsed.apiVersion, "1.0.0")
     }

@@ -716,7 +716,7 @@ mod tests {
         let sample = "
             # Fleet SSH config
             Host gpu-cluster-1 gpu-cluster-2
-              HostName 10.0.10.5
+              HostName 192.0.2.10
               User wazir
             Host *
               ServerAliveInterval 60

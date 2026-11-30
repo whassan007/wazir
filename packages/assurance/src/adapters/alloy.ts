@@ -257,7 +257,10 @@ export class AlloyAdapter implements SolverAdapter {
   constructor(options: AlloyAdapterOptions = {}) {
     this.jarPath =
       options.jarPath ?? process.env.ALLOY_JAR ?? resolve(process.cwd(), 'tools/alloy/org.alloytools.alloy.dist.jar');
-    this.javaPath = options.javaPath ?? process.env.JAVA ?? 'java';
+    const defaultJava = existsSync('/opt/homebrew/opt/openjdk/bin/java')
+      ? '/opt/homebrew/opt/openjdk/bin/java'
+      : 'java';
+    this.javaPath = options.javaPath ?? process.env.JAVA ?? defaultJava;
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_ALLOY_TIMEOUT_MS;
     this.keepOutputDir = options.keepOutputDir ?? false;
   }

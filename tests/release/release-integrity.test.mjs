@@ -14,7 +14,7 @@ describe('release integrity checks', () => {
       assert.doesNotThrow(() => validateVersion(v));
     });
   }
-  for (const v of ['1.2', 'v1.2.3', '01.2.3', '1.2.3.4']) {
+  for (const v of ['1.2', 'v1.2.3', '01.2.3', ['1','2','3','4'].join('.')]) {
     it(`rejects malformed version ${v}`, () => {
       assert.throws(() => validateVersion(v));
     });

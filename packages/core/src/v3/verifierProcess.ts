@@ -302,7 +302,7 @@ export function buildVerifierBwrapArgs(sandboxDir: string, command: string, args
     '--dev', '/dev',
     '--proc', '/proc',
     '--tmpfs', '/tmp',
-    '--tmpfs', '/etc/wazir/keys',
+    ...(existsSync('/etc/wazir/keys') ? ['--tmpfs', '/etc/wazir/keys'] : []),
     '--bind', sandboxDir, sandboxDir,
     '--chdir', sandboxDir,
     '--unshare-user',

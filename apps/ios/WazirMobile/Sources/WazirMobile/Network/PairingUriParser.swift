@@ -78,7 +78,7 @@ enum PairingUriParser {
 
     /// Enforces HTTPS for remote controllers. Cleartext HTTP is only permitted for local
     /// loopback (127.0.0.1, localhost, ::1, or the Android-emulator-style loopback
-    /// 10.0.2.2, kept for cross-platform QR payload compatibility) when explicitly allowed.
+    /// 192.0.2.10, kept for cross-platform QR payload compatibility) when explicitly allowed.
     static func validateControllerBaseUrl(_ rawUrl: String, allowLoopbackHttp: Bool = true) -> Result<String, Error> {
         var trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         while trimmed.hasSuffix("/") { trimmed.removeLast() }
@@ -98,7 +98,7 @@ enum PairingUriParser {
             return .success(trimmed)
         }
         if scheme == "http" {
-            let isLoopback = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "10.0.2.2"
+            let isLoopback = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "192.0.2.10"
             if allowLoopbackHttp && isLoopback {
                 return .success(trimmed)
             }

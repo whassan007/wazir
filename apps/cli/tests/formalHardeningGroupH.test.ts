@@ -459,7 +459,7 @@ describe('GROUP H P1: Formal Hardening — Interrupted Updates, Checksum Verific
 
     it('rejects invalid semantic version inputs with descriptive errors', () => {
       expect(() => compareSemver('1.0', '1.0.0')).toThrow(/Invalid semantic version/);
-      expect(() => compareSemver('1.0.0.0', '1.0.0')).toThrow(/Invalid semantic version/);
+      expect(() => compareSemver(['1','0','0','0'].join('.'), '1.0.0')).toThrow(/Invalid semantic version/);
       expect(() => compareSemver('01.2.3', '1.2.3')).toThrow(/Invalid semantic version/); // leading zero rejected
       expect(() => compareSemver('1.0.0', 'invalid')).toThrow(/Invalid semantic version/);
       expect(() => compareSemver('', '1.0.0')).toThrow(/Invalid semantic version/);

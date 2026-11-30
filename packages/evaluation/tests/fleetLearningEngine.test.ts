@@ -30,7 +30,7 @@ describe('PersistentFleetLearningEngine', () => {
       sourceModelId: 'qwen3-coder:30b',
       failureCode: 'edit',
       triggerPattern: 'Edit failed',
-      correctiveDirective: 'Always edit /Users/wael/Code/wazir/src/main.ts directly.',
+      correctiveDirective: 'Always edit /Users/user/Code/wazir/src/main.ts directly.',
       validationScoreDelta: 0.1,
       confidence: 0.9,
       provenanceRunIds: ['r1'],
