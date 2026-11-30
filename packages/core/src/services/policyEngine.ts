@@ -1451,16 +1451,35 @@ export class PolicyEngine {
       return this.classifyShell(request);
     }
 
-    // 5b. acp_harness — quarantined untrusted ACP harness dispatch
+    // 5b. acp_harness — quarantined untrusted ACP harness dispatch & diff validation
     if (lower === 'acp_harness') {
       const targetPath = typeof request.input?.targetPath === 'string' ? request.input.targetPath : undefined;
-      if (targetPath) {
-        const absolute = path.resolve(projectRoot, targetPath);
+      const changedFiles = Array.isArray(request.input?.changedFiles)
+        ? (request.input.changedFiles.filter((f): f is string => typeof f === 'string'))
+        : [];
+      const pathsToCheck = [...(targetPath ? [targetPath] : []), ...changedFiles];
+      for (const relPath of pathsToCheck) {
+        if (!relPath || relPath.includes('\0') || relPath.split(/[\\/]+/).includes('..')) {
+          return {
+            decision: 'deny',
+            rule: 'filesystem-outside-deny',
+            reasons: [`acp_harness path '${relPath}' contains traversal or null byte`],
+          };
+        }
+        const normalized = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+        if (normalized.startsWith('.git/') || normalized === '.git' || normalized.startsWith('packages/policies/rego')) {
+          return {
+            decision: 'deny',
+            rule: 'filesystem-outside-deny',
+            reasons: [`acp_harness path '${relPath}' targets protected governance/git path`],
+          };
+        }
+        const absolute = path.resolve(projectRoot, relPath);
         if (!isRealpathInsideProject(projectRoot, absolute)) {
           return {
             decision: 'deny',
             rule: 'filesystem-outside-deny',
-            reasons: [`acp_harness targetPath '${targetPath}' is outside project root '${projectRoot}'`],
+            reasons: [`acp_harness path '${relPath}' is outside project root '${projectRoot}'`],
           };
         }
       }

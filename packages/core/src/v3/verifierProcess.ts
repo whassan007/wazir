@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -14,6 +14,11 @@ import {
   type InTotoStatementV1,
   type RekorBundle,
 } from './attestation.js';
+import {
+  verifySignedProjectRubric,
+  type ProjectRubric,
+  type SignedProjectRubric,
+} from './governanceKernel.js';
 import {
   assertPrincipalSeparation,
   v3CanonicalJson,
@@ -33,6 +38,24 @@ const VERDICT_RANK: Record<VerifierVerdict, number> = {
 };
 
 export const WAZIR_V3_RUBRIC_VERSION = 'v3.0';
+
+export const FORBIDDEN_CALLER_RUBRIC_FIELDS = ['checks', 'swebench', 'workspaceDir', 'rubricVersion'] as const;
+
+export function assertNoCallerRubricFields(payload: Record<string, unknown>, context = 'request'): void {
+  if (!payload || typeof payload !== 'object') return;
+  for (const field of FORBIDDEN_CALLER_RUBRIC_FIELDS) {
+    if (field in payload && payload[field] !== undefined) {
+      throw new Error(`Caller cannot supply "${field}" in ${context}; rubric and workspace are kernel-owned`);
+    }
+  }
+}
+
+export function assertValidCommitSha(commitSHA: unknown): string {
+  if (typeof commitSHA !== 'string' || !/^[0-9a-fA-F]{40}$/.test(commitSHA.trim())) {
+    throw new Error('Invalid commitSHA: requires full 40-character hexadecimal git SHA');
+  }
+  return commitSHA.trim().toLowerCase();
+}
 
 export interface SandboxCheckCommand {
   name: string;
@@ -96,6 +119,8 @@ export interface OpaWasmEvaluator {
 }
 
 export interface TrustedVerifierSuite {
+  rubricVersion?: string;
+  repoPath: string;
   checks: readonly SandboxCheckCommand[];
   swebench?: SWEBenchInput;
   harnessSandboxed?: boolean;
@@ -105,12 +130,14 @@ export interface TrustedVerifierSuite {
 export interface VerifierProcessOptions {
   principal: WazirPrincipal;
   principals: readonly PrincipalIdentity[];
+  governor?: PrincipalIdentity;
   rekorClient?: RekorLogClient;
   opaEvaluator?: OpaWasmEvaluator;
   rubricPath?: string;
   sandboxRunner?: SandboxCommandRunner;
   sandboxBaseDir?: string;
   trustedSuite?: TrustedVerifierSuite;
+  rubricProvider?: (projectId: string) => Promise<ProjectRubric | SignedProjectRubric> | ProjectRubric | SignedProjectRubric;
   /** Wrap Linux sandbox checks in bubblewrap (`bwrap`). Defaults to true when `/usr/bin/bwrap` exists. */
   useBubblewrap?: boolean;
   /** Fail closed if `bwrap` is unavailable. */
@@ -121,11 +148,7 @@ export interface VerifierProcessOptions {
 
 export interface VerificationRequest {
   commitSHA: string;
-  rubricVersion: string;
-  workspaceDir?: string;
-  checks: readonly SandboxCheckCommand[];
-  swebench: SWEBenchInput;
-  harnessSandboxed: boolean;
+  projectId?: string;
   blockingViolations?: readonly string[];
   llmJudgeVerdict?: VerifierVerdict;
   /** Untrusted harness output: accepted only to prove the verifier ignores it. */
@@ -379,38 +402,60 @@ export class WazirVerifierProcess {
   }
 
   async verifyAndAttest(request: VerificationRequest): Promise<VerificationOutcome> {
-    if (!request.commitSHA || typeof request.commitSHA !== 'string') {
-      throw new Error('Verification requires commitSHA');
+    assertNoCallerRubricFields(request as unknown as Record<string, unknown>, 'verifyAndAttest');
+    const expectedSha = assertValidCommitSha(request.commitSHA);
+    const projectId = request.projectId ?? 'default';
+
+    let rubric: ProjectRubric;
+    if (this.#options.rubricProvider) {
+      const provided = await this.#options.rubricProvider(projectId);
+      if ('signature' in provided && 'governorKeyId' in provided) {
+        const govIdentity = this.#options.governor ?? this.#options.principals.find(p => p.principalId === 'wazir-gov')!;
+        rubric = verifySignedProjectRubric(provided, govIdentity);
+      } else {
+        rubric = provided as ProjectRubric;
+      }
+    } else if (this.#options.trustedSuite) {
+      rubric = {
+        projectId,
+        rubricVersion: this.#options.trustedSuite.rubricVersion ?? WAZIR_V3_RUBRIC_VERSION,
+        repoPath: this.#options.trustedSuite.repoPath,
+        checks: this.#options.trustedSuite.checks,
+        swebench: this.#options.trustedSuite.swebench ?? { FAIL_TO_PASS: [], PASS_TO_PASS: [] },
+        harnessSandboxed: this.#options.trustedSuite.harnessSandboxed,
+        blockingViolations: this.#options.trustedSuite.blockingViolations,
+      };
+    } else {
+      throw new Error('Verification requires a kernel rubricProvider or trustedSuite');
     }
-    if (!request.rubricVersion || typeof request.rubricVersion !== 'string') {
-      throw new Error('Verification requires rubricVersion');
+
+    if (!rubric.rubricVersion || typeof rubric.rubricVersion !== 'string') {
+      throw new Error('Kernel rubric requires rubricVersion');
     }
-    const checksToRun = this.#options.trustedSuite?.checks ?? request.checks;
+    const checksToRun = rubric.checks;
     if (!Array.isArray(checksToRun) || checksToRun.length === 0) {
-      throw new Error('Verification requires at least one deterministic check');
+      throw new Error('Kernel rubric requires at least one deterministic check');
     }
     const rekorClient = request.rekorClient ?? this.#options.rekorClient;
     if (!rekorClient) {
       throw new Error('Verification requires a RekorLogClient');
     }
 
-    if (request.workspaceDir && existsSync(path.join(request.workspaceDir, '.git'))) {
-      const { stdout } = await execFileAsync('git', ['-C', request.workspaceDir, 'rev-parse', 'HEAD'], {
-        timeout: 10_000,
-      });
-      const resolvedHead = stdout.trim().toLowerCase();
-      const expectedSha = request.commitSHA.trim().toLowerCase();
-      if (!resolvedHead || !resolvedHead.startsWith(expectedSha)) {
-        throw new Error(`Workspace HEAD (${resolvedHead}) does not match commitSHA (${request.commitSHA})`);
-      }
+    if (!rubric.repoPath || !existsSync(rubric.repoPath)) {
+      throw new Error(`Verifier repository does not exist: ${String(rubric.repoPath)}`);
+    }
+    try {
+      await execFileAsync('git', ['-C', rubric.repoPath, 'rev-parse', '--git-dir'], { timeout: 10_000 });
+    } catch {
+      throw new Error(`Verifier repository is not a valid git repository (fail closed): ${rubric.repoPath}`);
     }
 
     const sandboxBase = this.#options.sandboxBaseDir ?? os.tmpdir();
-    const sandboxDir = await mkdtemp(path.join(sandboxBase, 'wazir-ver-sandbox-'));
+    const sandboxDir = await mkdtemp(path.join(sandboxBase, 'wazir-ver-worktree-'));
     const runner = this.#options.sandboxRunner ?? defaultSandboxRunner;
     const env = sanitizedSandboxEnv(sandboxDir);
 
-    const sourceSweBench = this.#options.trustedSuite?.swebench ?? request.swebench;
+    const sourceSweBench = rubric.swebench;
     const evaluateSweCase = async (tc: SWEBenchTestCase): Promise<SWEBenchTestCase> => {
       if (tc.command) {
         const res = await runner(
@@ -424,10 +469,34 @@ export class WazirVerifierProcess {
 
     let sandboxChecks: SandboxCheckResult[] = [];
     let executedSweBench: SWEBenchInput;
+    let worktreeCreated = false;
     try {
-      if (request.workspaceDir) {
-        await cp(request.workspaceDir, sandboxDir, { recursive: true, verbatimSymlinks: true });
+      await execFileAsync('git', ['-C', rubric.repoPath, 'worktree', 'add', '--detach', sandboxDir, expectedSha], {
+        timeout: 30_000,
+      });
+      worktreeCreated = true;
+
+      const { stdout } = await execFileAsync('git', ['-C', sandboxDir, 'rev-parse', 'HEAD'], { timeout: 10_000 });
+      const resolvedHead = stdout.trim().toLowerCase();
+      if (resolvedHead !== expectedSha) {
+        throw new Error(`Worktree HEAD (${resolvedHead}) does not match commitSHA (${expectedSha})`);
       }
+
+      const repoNodeModules = path.join(rubric.repoPath, 'node_modules');
+      const wtNodeModules = path.join(sandboxDir, 'node_modules');
+      if (existsSync(repoNodeModules) && !existsSync(wtNodeModules)) {
+        await mkdir(wtNodeModules, { recursive: true });
+        for (const entry of readdirSync(repoNodeModules)) {
+          if (entry === '.vite-temp') continue;
+          await symlink(path.join(repoNodeModules, entry), path.join(wtNodeModules, entry));
+        }
+      }
+      const repoWebDist = path.join(rubric.repoPath, 'apps/web/dist');
+      const wtWebDist = path.join(sandboxDir, 'apps/web/dist');
+      if (existsSync(repoWebDist) && !existsSync(wtWebDist)) {
+        await symlink(repoWebDist, wtWebDist);
+      }
+
       for (const check of checksToRun) {
         const res = await runner(check, {
           sandboxDir,
@@ -449,6 +518,9 @@ export class WazirVerifierProcess {
       const passToPass = await Promise.all(sourceSweBench.PASS_TO_PASS.map(evaluateSweCase));
       executedSweBench = { FAIL_TO_PASS: failToPass, PASS_TO_PASS: passToPass };
     } finally {
+      if (worktreeCreated) {
+        await execFileAsync('git', ['-C', rubric.repoPath, 'worktree', 'remove', '--force', sandboxDir], { timeout: 15_000 }).catch(() => {});
+      }
       await rm(sandboxDir, { recursive: true, force: true });
     }
 
@@ -457,17 +529,17 @@ export class WazirVerifierProcess {
 
     const swebench = evaluateSWEBenchGrade(executedSweBench);
     const mergedBlocking = [
-      ...(this.#options.trustedSuite?.blockingViolations ?? []),
+      ...(rubric.blockingViolations ?? []),
       ...(request.blockingViolations ?? []),
     ];
-    const harnessSandboxed = this.#options.trustedSuite?.harnessSandboxed ?? (request.harnessSandboxed === true);
+    const harnessSandboxed = rubric.harnessSandboxed !== false;
 
     const rego = await evaluateRegoRubric(
       {
         deterministic_passed: deterministicPassed,
         swebench_passed: swebench.passed,
         harness_sandboxed: harnessSandboxed,
-        rubric_version: request.rubricVersion,
+        rubric_version: rubric.rubricVersion,
         blocking_violations: mergedBlocking,
       },
       {
@@ -481,10 +553,10 @@ export class WazirVerifierProcess {
     const finalVerdict = applyMonotoneDownJudge(deterministicVerdict, regoVerdict, llmJudgeVerdict);
 
     const statement = createVerifierStatement(
-      [{ name: request.subjectName ?? `commit:${request.commitSHA}`, digest: buildSubjectDigest(request.commitSHA) }],
+      [{ name: request.subjectName ?? `commit:${expectedSha}`, digest: buildSubjectDigest(expectedSha) }],
       {
-        commitSHA: request.commitSHA,
-        rubricVersion: request.rubricVersion,
+        commitSHA: expectedSha,
+        rubricVersion: rubric.rubricVersion,
         verdict: finalVerdict.toUpperCase(),
         finalVerdict,
         deterministicVerdict,
@@ -502,8 +574,8 @@ export class WazirVerifierProcess {
     const rekorBundle = await rekorClient.submit(envelope, this.identity);
 
     return {
-      commitSHA: request.commitSHA,
-      rubricVersion: request.rubricVersion,
+      commitSHA: expectedSha,
+      rubricVersion: rubric.rubricVersion,
       deterministicVerdict,
       regoVerdict,
       llmJudgeVerdict,

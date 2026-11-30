@@ -1,0 +1,17 @@
+[Unit]
+Description=Wazir V3 Governance Kernel (wazir-gov)
+After=network-online.target wazir-rekor.service
+Requires=wazir-rekor.service
+
+[Service]
+Type=simple
+User=wazir-gov
+Group=wazir-gov
+SupplementaryGroups=wazir-operators
+ExecStart=/usr/local/bin/wazir-node /opt/wazir/run-v3-principal-daemon.mjs --role wazir-gov --config /etc/wazir/daemon-config.json --key /etc/wazir/keys/gov/ed25519.key --port 4801
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

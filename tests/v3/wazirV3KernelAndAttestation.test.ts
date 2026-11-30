@@ -4,9 +4,11 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  assertPrincipalSeparation, createPrincipal, decodeBase64, dssePAE, signDSSE, verifyDSSE,
+  assertAllowedBindHost, assertPrincipalSeparation, computeRekorConsistencyProofHashes, computeRekorMerkleRoot,
+  createPrincipal, decodeBase64, dssePAE, signDSSE, signPrincipalHttpRequest, verifyDSSE,
   createVerifierStatement, signVerifierStatement, verifyVerifierStatement, v3CanonicalJson,
-  verifyPrincipalSignature, verifyLeaseGrant, verifyRekorInclusionProof, RekorLogClient,
+  verifyOperatorBearerToken, verifyPrincipalHttpRequest, verifyPrincipalSignature, verifyLeaseGrant,
+  verifyRekorConsistencyProof, verifyRekorInclusionProof, RekorLogClient,
   WazirPrincipal, WazirGovernanceKernel, WazirOrchestratorProcess, IN_TOTO_PAYLOAD_TYPE,
   type DSSEEnvelope, type LeaseGrant, type LeaseRequest, type RekorOnlineBundle, type RekorInclusionProof,
 } from '../../packages/core/src/v3/index.js';
@@ -405,5 +407,49 @@ describe('fail-closed governance and orchestration', () => {
     expect(validateNvidiaStackSelection('dcgm').allowed).toBe(true);
     expect(validateNvidiaStackSelection('helix')).toEqual({ allowed: false, reason: expect.stringContaining('competing control plane') });
     expect(validateNvidiaStackSelection('evaluator')).toEqual({ allowed: false, reason: expect.stringContaining('deprecated') });
+  });
+
+  it('verifies RFC 6962 consistency proofs, bind-host allowlist, and signed principal HTTP auth', () => {
+    const leaves = Array.from({ length: 7 }, (_, i) => Buffer.from(`leaf-${i}`));
+    for (let m = 1; m <= leaves.length; m++) {
+      for (let n = m; n <= leaves.length; n++) {
+        const firstRootHash = computeRekorMerkleRoot(leaves.slice(0, m)).toString('hex');
+        const secondRootHash = computeRekorMerkleRoot(leaves.slice(0, n)).toString('hex');
+        const hashes = computeRekorConsistencyProofHashes(leaves, m, n);
+        expect(verifyRekorConsistencyProof({ firstSize: m, firstRootHash, secondSize: n, secondRootHash, hashes })).toBe(true);
+        expect(verifyRekorConsistencyProof({ firstSize: m, firstRootHash: '0'.repeat(64), secondSize: n, secondRootHash, hashes })).toBe(false);
+      }
+    }
+
+    expect(assertAllowedBindHost('127.0.0.1')).toBe('127.0.0.1');
+    expect(assertAllowedBindHost('100.83.18.14')).toBe('100.83.18.14');
+    expect(() => assertAllowedBindHost('0.0.0.0')).toThrow(/non-loopback/);
+    expect(() => assertAllowedBindHost('192.168.1.10')).toThrow(/non-loopback/);
+
+    const body = JSON.stringify({ commitSHA: 'a'.repeat(40) });
+    const headers = signPrincipalHttpRequest(orch, 'POST', '/v3/verify', body, 1_790_000_000_000, 'nonce-1');
+    const verified = verifyPrincipalHttpRequest({
+      method: 'POST',
+      pathWithQuery: '/v3/verify',
+      rawBody: body,
+      headers,
+      principals: identities,
+      allowedCallers: ['wazir-orch'],
+      now: 1_790_000_000_000,
+    });
+    expect(verified.principalId).toBe('wazir-orch');
+    expect(() =>
+      verifyPrincipalHttpRequest({
+        method: 'POST',
+        pathWithQuery: '/v3/verify',
+        rawBody: `${body}tampered`,
+        headers,
+        principals: identities,
+        now: 1_790_000_000_000,
+      }),
+    ).toThrow(/Unauthorized/);
+
+    expect(verifyOperatorBearerToken({ authorization: 'Bearer secret-op-token' }, 'secret-op-token')).toBe(true);
+    expect(verifyOperatorBearerToken({ authorization: 'Bearer wrong' }, 'secret-op-token')).toBe(false);
   });
 });

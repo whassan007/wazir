@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -25,6 +26,7 @@ import {
   evaluateSWEBenchGrade,
   resolveContainedWorktreePath,
   signDSSE,
+  signRubricChangeControl,
   signVerifierStatement,
   v3CanonicalJson,
   verifyDSSE,
@@ -55,6 +57,22 @@ function makeTempDir(prefix = 'wazir-v3-inv-'): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
+}
+
+function createTempGitRepo(files: Record<string, string> = { 'app.txt': 'clean' }): { repoDir: string; commitSHA: string } {
+  const repoDir = makeTempDir('wazir-inv-git-');
+  execFileSync('git', ['init'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.email', 'test@wazir.dev'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.name', 'Wazir Test'], { cwd: repoDir });
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(repoDir, rel);
+    mkdirSync(path.dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  }
+  execFileSync('git', ['add', '.'], { cwd: repoDir });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+  const commitSHA = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim();
+  return { repoDir, commitSHA };
 }
 
 afterEach(() => {
@@ -588,9 +606,8 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
     ).rejects.toThrow(/Lease fenced, consumed, or budget reservation inactive/);
   });
 
-  it('I7 (Verifier Independence): ignores harnessReported claims and runs deterministic checks in a fresh isolated sandbox with sanitized env', async () => {
-    const workspaceDir = makeTempDir('wazir-i7-ws-');
-    writeFileSync(path.join(workspaceDir, 'app.txt'), 'clean');
+  it('I7 (Verifier Independence): ignores harnessReported claims and runs deterministic checks in a fresh git worktree with sanitized env', async () => {
+    const { repoDir, commitSHA } = createTempGitRepo({ 'app.txt': 'clean' });
     const rekorClient = createOnlineRekorClient();
     const observedDirs: string[] = [];
     const observedEnvs: Record<string, string>[] = [];
@@ -603,6 +620,15 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
         principals: identities,
         rekorClient,
         enforceOsUser: false,
+        trustedSuite: {
+          repoPath: repoDir,
+          checks: [{ name: 'unit', command: 'echo' }],
+          swebench: {
+            FAIL_TO_PASS: [{ name: 'test_fix', passed: true }],
+            PASS_TO_PASS: [{ name: 'test_keep', passed: true }],
+          },
+          harnessSandboxed: true,
+        },
         sandboxRunner: async (_check, ctx) => {
           observedDirs.push(ctx.sandboxDir);
           observedEnvs.push(ctx.env);
@@ -612,19 +638,11 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
       });
 
       const outcome = await verifier.verifyAndAttest({
-        commitSHA: 'a'.repeat(40),
-        rubricVersion: 'v3.0',
-        workspaceDir,
-        checks: [{ name: 'unit', command: 'echo' }],
-        swebench: {
-          FAIL_TO_PASS: [{ name: 'test_fix', passed: true }],
-          PASS_TO_PASS: [{ name: 'test_keep', passed: true }],
-        },
-        harnessSandboxed: true,
+        commitSHA,
         harnessReported: { passed: true, verdict: 'passed' },
       });
 
-      expect(observedDirs[0]).not.toBe(workspaceDir);
+      expect(observedDirs[0]).not.toBe(repoDir);
       expect(existsSync(observedDirs[0])).toBe(false);
       expect(observedEnvs[0].WAZIR_VERIFIER_SANDBOX).toBe('1');
       expect(observedEnvs[0].WAZIR_PRIVATE_KEY_TEST).toBeUndefined();
@@ -763,25 +781,27 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
   });
 
   it('I12 (Fail-Closed Release Gate): requires online Rekor-logged wazir-ver PASSED attestation matching commitSHA and rubricVersion', async () => {
-    const commitSHA = 'b'.repeat(40);
+    const { repoDir, commitSHA } = createTempGitRepo();
     const rekorClient = createOnlineRekorClient();
     const verifier = new WazirVerifierProcess({
       principal: ver,
       principals: identities,
       rekorClient,
       enforceOsUser: false,
+      trustedSuite: {
+        repoPath: repoDir,
+        checks: [{ name: 'all', command: 'echo' }],
+        swebench: {
+          FAIL_TO_PASS: [{ name: 'f1', passed: true }],
+          PASS_TO_PASS: [{ name: 'p1', passed: true }],
+        },
+        harnessSandboxed: true,
+      },
       sandboxRunner: async () => ({ exitCode: 0, stdout: 'ok', stderr: '' }),
     });
 
     const outcome = await verifier.verifyAndAttest({
       commitSHA,
-      rubricVersion: 'v3.0',
-      checks: [{ name: 'all', command: 'echo' }],
-      swebench: {
-        FAIL_TO_PASS: [{ name: 'f1', passed: true }],
-        PASS_TO_PASS: [{ name: 'p1', passed: true }],
-      },
-      harnessSandboxed: true,
     });
 
     expect(
@@ -847,10 +867,6 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
 
     const warnOutcome = await verifier.verifyAndAttest({
       commitSHA,
-      rubricVersion: 'v3.0',
-      checks: [{ name: 'all', command: 'echo' }],
-      swebench: { FAIL_TO_PASS: [{ name: 'f1', passed: true }], PASS_TO_PASS: [] },
-      harnessSandboxed: true,
       llmJudgeVerdict: 'warn',
     });
     expect(
@@ -863,15 +879,48 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
     ).toBe(false);
   });
 
-  it('Spec I1/I3/I6/I7/I10/I12: canonical kernel/verifier ownership, fenced learning/advisory bypass, project isolation, zero hardcoded URLs, and attributed verdict ledger', async () => {
-    // Spec I1: Single canonical V3 runtime exports (no duplicate apps/wazir-fleet)
+  it('Spec I1/I3/I6/I7/I10/I12: canonical definitions, caller rubric refusal, learning fence, project isolation, zero hardcoding, and DSSE/Rekor-verified ledger', async () => {
+    // Spec I1: Import-graph / symbol scan across packages/core/src/**/*.ts for single canonical definitions
+    const collectTsFiles = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of readdirSync(dir)) {
+        const full = path.join(dir, entry);
+        if (statSync(full).isDirectory()) out.push(...collectTsFiles(full));
+        else if (full.endsWith('.ts') && !full.endsWith('.test.ts')) out.push(full);
+      }
+      return out;
+    };
+    const coreFiles = collectTsFiles(path.resolve(process.cwd(), 'packages/core/src'));
+    for (const symbolRegex of [
+      /\bexport\s+class\s+AccountRegistry\b/,
+      /\bexport\s+class\s+ResourceLedger\b/,
+      /\bexport\s+class\s+WazirGovernanceKernel\b/,
+      /\bexport\s+class\s+WazirVerifierProcess\b/,
+      /\bexport\s+function\s+signVerifierStatement\b/,
+      /\bexport\s+function\s+evaluateReleaseGate\b/,
+    ]) {
+      const matches = coreFiles.filter(f => symbolRegex.test(readFileSync(f, 'utf8')));
+      expect(matches).toHaveLength(1);
+    }
     expect(existsSync(path.resolve(process.cwd(), 'apps/wazir-fleet'))).toBe(false);
 
-    // Spec I6: Advisory/learning budget mode is forced to enforce: true inside WazirGovernanceKernel
-    const projA = makeTempDir('wazir-spec-projA-');
+    // Spec I3 & I6 & I7 & I12: Real git repo, Rekor client, and WazirGovernanceKernel
+    const { repoDir, commitSHA } = createTempGitRepo({ 'spec.txt': 'v3.1' });
     const projB = makeTempDir('wazir-spec-projB-');
-    const ledger = new ResourceLedger(path.join(projA, 'ledger.sqlite'));
+    const ledger = new ResourceLedger(path.join(repoDir, 'ledger.sqlite'));
     ledgers.push(ledger);
+    const rekorClient = createOnlineRekorClient();
+    const initialRubric = {
+      projectId: 'spec-proj',
+      rubricVersion: 'v3.0',
+      repoPath: repoDir,
+      checks: [{ name: 'spec-ok', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+      swebench: {
+        FAIL_TO_PASS: [{ name: 'f1', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+        PASS_TO_PASS: [{ name: 'p1', command: process.execPath, args: ['-e', 'process.exit(0)'] }],
+      },
+      harnessSandboxed: true,
+    };
     const advisoryBudget = new TokenBudgetManager(
       ledger,
       new AccountRegistry([{ id: 'local', provider: 'lmstudio', kind: 'local', integration: 'local-endpoint' }]),
@@ -880,12 +929,132 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
     const kernel = new WazirGovernanceKernel({
       principal: gov,
       principals: identities,
-      policyEngine: new PolicyEngine({ projectRoot: projA, allowCommands: ['echo'] }),
+      policyEngine: new PolicyEngine({ projectRoot: repoDir, allowCommands: ['echo'] }),
       budget: advisoryBudget,
       ceilings: { tokens: 100, requests: 10, costUsd: 1 },
+      rekorClient,
+      initialRubrics: [initialRubric],
+      operatorToken: 'op-secret-token',
       enforceOsUser: false,
     });
-    // Even though caller passed enforce: false, kernel enforces lifetime ceiling
+
+    // Spec I3: Clients cannot supply checks, swebench, workspaceDir, or rubricVersion to WazirVerifierProcess
+    const verifier = new WazirVerifierProcess({
+      principal: ver,
+      principals: identities,
+      governor: gov.identity,
+      rekorClient,
+      rubricProvider: (projectId) => kernel.getProjectRubric(projectId),
+      enforceOsUser: false,
+      sandboxRunner: async () => ({ exitCode: 0, stdout: 'ok', stderr: '' }),
+    });
+    for (const badPayload of [
+      { commitSHA, projectId: 'spec-proj', checks: [{ name: 'fake', command: 'true' }] },
+      { commitSHA, projectId: 'spec-proj', swebench: { FAIL_TO_PASS: [], PASS_TO_PASS: [] } },
+      { commitSHA, projectId: 'spec-proj', workspaceDir: '/tmp' },
+      { commitSHA, projectId: 'spec-proj', rubricVersion: 'v9.9' },
+    ]) {
+      await expect(verifier.verifyAndAttest(badPayload as never)).rejects.toThrow(/kernel-owned/);
+    }
+
+    // Spec I6: Learning, missing operator approval, and non-change-control callers cannot modify rubrics; advisory budget is forced to enforce: true
+    expect(() =>
+      kernel.updateProjectRubric(
+        { ...initialRubric, rubricVersion: 'v3.9-learning' },
+        {
+          ticketId: 'learn-1',
+          signature: signRubricChangeControl(gov, 'learn-1', { ...initialRubric, rubricVersion: 'v3.9-learning' }),
+          callerSource: 'learning',
+          operatorApprovalToken: 'op-secret-token',
+        },
+      ),
+    ).toThrow(/learning and external writes are forbidden/);
+    expect(() =>
+      kernel.updateProjectRubric(
+        { ...initialRubric, rubricVersion: 'v3.9-no-op' },
+        {
+          ticketId: 'chg-no-op',
+          signature: signRubricChangeControl(gov, 'chg-no-op', { ...initialRubric, rubricVersion: 'v3.9-no-op' }),
+        },
+      ),
+    ).toThrow(/operator approval/);
+    expect(() =>
+      kernel.updateProjectRubric(
+        { ...initialRubric, rubricVersion: 'v3.9-forged' },
+        { ticketId: 'chg-1', signature: orch.sign(Buffer.from('forged')), operatorApprovalToken: 'op-secret-token' },
+      ),
+    ).toThrow(/learning and external writes are forbidden/);
+
+    // Spec I6 (fail-closed): without configured operatorToken, every updateProjectRubric is refused even with any operatorApprovalToken string
+    for (const missingToken of [undefined, '']) {
+      const noTokenLedger = new ResourceLedger(path.join(makeTempDir('wazir-notok-ledger-'), 'ledger.sqlite'));
+      ledgers.push(noTokenLedger);
+      const noTokenKernel = new WazirGovernanceKernel({
+        principal: gov,
+        principals: identities,
+        policyEngine: new PolicyEngine({ projectRoot: repoDir, allowCommands: ['echo'] }),
+        budget: new TokenBudgetManager(
+          noTokenLedger,
+          new AccountRegistry([{ id: 'local', provider: 'lmstudio', kind: 'local', integration: 'local-endpoint' }]),
+          { ...DEFAULT_POLICY, enforce: true, leaseMs: 30_000 },
+        ),
+        ceilings: { tokens: 100, requests: 10, costUsd: 1 },
+        rekorClient,
+        initialRubrics: [initialRubric],
+        operatorToken: missingToken,
+        enforceOsUser: false,
+      });
+      expect(() =>
+        noTokenKernel.updateProjectRubric(
+          { ...initialRubric, rubricVersion: 'v3.9-notoken' },
+          {
+            ticketId: 'chg-notoken',
+            signature: signRubricChangeControl(gov, 'chg-notoken', { ...initialRubric, rubricVersion: 'v3.9-notoken' }),
+            operatorApprovalToken: 'any-non-empty-token',
+          },
+        ),
+      ).toThrow(/operator approval/);
+    }
+
+    // Spec I6 (daemon startup): wazir-gov refuses to start without a readable, non-empty operator token file
+    const daemonDir = makeTempDir('wazir-gov-notoken-');
+    const missingTokenFile = path.join(daemonDir, 'missing.token');
+    const govKeyPath = path.join(daemonDir, 'gov.key.pem');
+    const daemonPubDir = path.join(daemonDir, 'pub');
+    mkdirSync(daemonPubDir, { recursive: true });
+    const tempGovKey = generateKeyPairSync('ed25519');
+    writeFileSync(govKeyPath, tempGovKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), 'utf8');
+    writeFileSync(path.join(daemonPubDir, 'gov.pub.pem'), gov.identity.publicKeyPem, 'utf8');
+    writeFileSync(path.join(daemonPubDir, 'orch.pub.pem'), orch.identity.publicKeyPem, 'utf8');
+    writeFileSync(path.join(daemonPubDir, 'ver.pub.pem'), ver.identity.publicKeyPem, 'utf8');
+    const daemonBundle = path.join(daemonDir, 'daemon.mjs');
+    execFileSync(path.resolve(process.cwd(), 'node_modules/.bin/esbuild'), [
+      path.resolve(process.cwd(), 'scripts/run-v3-principal-daemon.ts'),
+      '--bundle',
+      '--platform=node',
+      '--format=esm',
+      '--external:better-sqlite3',
+      '--banner:js=import { createRequire as __wazirCreateRequire } from "node:module"; const require = __wazirCreateRequire(import.meta.url);',
+      `--outfile=${daemonBundle}`,
+    ]);
+    const daemonStartup = spawnSync(
+      process.execPath,
+      [
+        daemonBundle,
+        '--role', 'wazir-gov',
+        '--key', govKeyPath,
+        '--pub-dir', daemonPubDir,
+        '--port', '0',
+        '--workspace', repoDir,
+        '--rekor-url', 'http://127.0.0.1:3100',
+        '--ledger', path.join(daemonDir, 'ledger.db'),
+        '--operator-token-file', missingTokenFile,
+        '--no-enforce-os-user',
+      ],
+      { encoding: 'utf8', env: { ...process.env, WAZIR_OPERATOR_TOKEN: '' } },
+    );
+    expect(daemonStartup.status).not.toBe(0);
+    expect(daemonStartup.stderr).toMatch(/operator token file/i);
     await expect(
       kernel.grantLease({
         executionId: 'spec-i6-over',
@@ -897,7 +1066,7 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
       }),
     ).rejects.toThrow(/Hard budget ceiling/);
 
-    // Spec I7: Cross-project isolation (cannot target projB from projA kernel)
+    // Spec I7: Cross-project isolation & diff-based changedFiles policy check (cannot touch projB or .git/rego)
     await expect(
       kernel.grantLease({
         executionId: 'spec-i7-cross',
@@ -908,36 +1077,101 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
         budget: { accountId: 'local', modelId: 'm1', workload: 'coding', estimatedInputTokens: 10, estimatedOutputTokens: 0, requests: 1 },
       }),
     ).rejects.toThrow(/filesystem-outside-deny/);
+    await expect(
+      kernel.grantLease({
+        executionId: 'spec-i7-diff-escape',
+        stage: 'implement',
+        operation: 'checkpoint',
+        action: { tool: 'acp_harness', input: { changedFiles: ['src/ok.ts', '../outside.ts'] }, executionId: 'spec-i7-diff-escape' },
+        ttlMs: 5_000,
+        budget: { accountId: 'local', modelId: 'm1', workload: 'coding', estimatedInputTokens: 0, estimatedOutputTokens: 0, requests: 1 },
+      }),
+    ).rejects.toThrow(/filesystem-outside-deny/);
+    await expect(
+      kernel.grantLease({
+        executionId: 'spec-i7-diff-git',
+        stage: 'implement',
+        operation: 'checkpoint',
+        action: { tool: 'acp_harness', input: { changedFiles: ['.git/config'] }, executionId: 'spec-i7-diff-git' },
+        ttlMs: 5_000,
+        budget: { accountId: 'local', modelId: 'm1', workload: 'coding', estimatedInputTokens: 0, estimatedOutputTokens: 0, requests: 1 },
+      }),
+    ).rejects.toThrow(/filesystem-outside-deny/);
 
-    // Spec I12: Every verdict decision is attributed in the governance ledger with verifierKeyId and dsseSignature
+    // Spec I12: Forged DSSE signature (even with valid verifierKeyId) and tampered Rekor proof are refused; valid DSSE + Rekor proof succeeds
+    const validOutcome = await verifier.verifyAndAttest({ commitSHA, projectId: 'spec-proj' });
+    const forgedEnvelope: DSSEEnvelope = {
+      ...validOutcome.envelope,
+      signatures: [{ keyid: ver.identity.keyId, sig: 'dsse-sig-123' }],
+    };
     expect(() =>
       kernel.recordVerdictAttestation({
-        executionId: 'spec-i12-forged',
-        commitSHA: 'deadbeef',
+        executionId: 'spec-i12-forged-sig',
+        projectId: 'spec-proj',
+        commitSHA,
         rubricVersion: 'v3.0',
         finalVerdict: 'passed',
-        verifierKeyId: orch.identity.keyId,
-        rekorLogIndex: 0,
-        dsseSignature: 'sig',
+        verifierKeyId: ver.identity.keyId,
+        envelope: forgedEnvelope,
+        rekorBundle: validOutcome.rekorBundle as RekorOnlineBundle,
       }),
-    ).toThrow(/Untrusted verifier keyId/);
+    ).toThrow(/Invalid verifier DSSE signature/);
+
+    const tamperedRekor = structuredClone(validOutcome.rekorBundle) as RekorOnlineBundle;
+    tamperedRekor.entry.verification.inclusionProof.rootHash = '0'.repeat(64);
+    expect(() =>
+      kernel.recordVerdictAttestation({
+        executionId: 'spec-i12-bad-rekor',
+        projectId: 'spec-proj',
+        commitSHA,
+        rubricVersion: 'v3.0',
+        finalVerdict: 'passed',
+        verifierKeyId: ver.identity.keyId,
+        envelope: validOutcome.envelope,
+        rekorBundle: tamperedRekor,
+      }),
+    ).toThrow(/Invalid Rekor inclusion proof/);
 
     const recorded = kernel.recordVerdictAttestation({
       executionId: 'spec-i12-valid',
-      commitSHA: 'deadbeef',
-      rubricVersion: 'v3.0',
-      finalVerdict: 'passed',
+      projectId: 'spec-proj',
+      commitSHA,
+      rubricVersion: validOutcome.rubricVersion,
+      finalVerdict: validOutcome.finalVerdict,
       verifierKeyId: ver.identity.keyId,
-      rekorLogIndex: 7,
-      dsseSignature: 'dsse-sig-123',
+      envelope: validOutcome.envelope,
+      rekorBundle: validOutcome.rekorBundle as RekorOnlineBundle,
     });
     expect(recorded.kind).toBe('v3_verdict_attested');
     const verdictEvents = ledger.events({ kind: 'v3_verdict_attested' });
     expect(verdictEvents).toHaveLength(1);
     expect((verdictEvents[0].data as Record<string, unknown>).verifierKeyId).toBe(ver.identity.keyId);
-    expect((verdictEvents[0].data as Record<string, unknown>).rekorLogIndex).toBe(7);
 
-    // Spec I10: verifierProcess/rekorClient require configured URLs rather than hardcoded endpoints
+    // Spec I10: Lint packages/core/src/v3/*.ts AND V3 scripts/ for hardcoded 0.0.0.0 / IPs / daemon URLs / model/user/canary literals
+    const v3Files = [
+      ...collectTsFiles(path.resolve(process.cwd(), 'packages/core/src/v3')),
+      path.resolve(process.cwd(), 'scripts/run-v3-principal-daemon.ts'),
+      path.resolve(process.cwd(), 'scripts/rekor-service.mjs'),
+      path.resolve(process.cwd(), 'scripts/verify-lorecraft-remote.ts'),
+    ];
+    const forbiddenLiterals = [
+      /['"]0\.0\.0\.0['"]/,
+      /100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+/,
+      /192\.168\.\d+\.\d+/,
+      /http:\/\/127\.0\.0\.1:(?:4800|4801|4802|3100)/,
+      /['"](?:qwen3-coder|claude-sonnet|claude-opus|deepseek-r1)[^'"]*['"]/,
+      /['"]wael['"]/,
+      /v31-canary\.ts/,
+    ];
+    for (const file of v3Files) {
+      const content = readFileSync(file, 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/.*$/gm, '');
+      for (const pattern of forbiddenLiterals) {
+        if (file.endsWith('principals.ts') && pattern.test("'0.0.0.0'")) continue; // allowlist check itself
+        expect(content, `${path.basename(file)} matched ${pattern}`).not.toMatch(pattern);
+      }
+    }
     expect(() => new RekorLogClient({ url: '' })).toThrow();
   });
 });

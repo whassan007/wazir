@@ -143,6 +143,116 @@ export function verifyRekorInclusionProof(body: Uint8Array, proof: RekorInclusio
   } catch { return false; }
 }
 
+export interface RekorConsistencyProof {
+  firstSize: number;
+  firstRootHash: string;
+  secondSize: number;
+  secondRootHash: string;
+  hashes: string[];
+  firstCheckpoint?: string;
+  secondCheckpoint?: string;
+}
+
+const rfcLeafHash = (leaf: Uint8Array): Buffer => sha256(Buffer.concat([Buffer.from([0]), leaf]));
+const rfcNodeHash = (left: Buffer, right: Buffer): Buffer => sha256(Buffer.concat([Buffer.from([1]), left, right]));
+const largestPow2LessThan = (n: number): number => 2 ** Math.floor(Math.log2(n - 1));
+
+export function computeRekorMerkleRoot(leaves: readonly Uint8Array[]): Buffer {
+  if (leaves.length === 0) throw new Error('Cannot compute Merkle root of empty tree');
+  if (leaves.length === 1) return rfcLeafHash(leaves[0]);
+  const k = largestPow2LessThan(leaves.length);
+  return rfcNodeHash(computeRekorMerkleRoot(leaves.slice(0, k)), computeRekorMerkleRoot(leaves.slice(k)));
+}
+
+export function computeRekorInclusionProofHashes(leaves: readonly Uint8Array[], index: number): string[] {
+  if (index < 0 || index >= leaves.length) throw new Error('Leaf index out of bounds');
+  if (leaves.length === 1) return [];
+  const k = largestPow2LessThan(leaves.length);
+  if (index < k) {
+    return [...computeRekorInclusionProofHashes(leaves.slice(0, k), index), computeRekorMerkleRoot(leaves.slice(k)).toString('hex')];
+  }
+  return [...computeRekorInclusionProofHashes(leaves.slice(k), index - k), computeRekorMerkleRoot(leaves.slice(0, k)).toString('hex')];
+}
+
+function subproof(m: number, leaves: readonly Uint8Array[], startFromM: boolean): Buffer[] {
+  const n = leaves.length;
+  if (m === n) {
+    return startFromM ? [] : [computeRekorMerkleRoot(leaves)];
+  }
+  const k = largestPow2LessThan(n);
+  if (m <= k) {
+    return [...subproof(m, leaves.slice(0, k), startFromM), computeRekorMerkleRoot(leaves.slice(k))];
+  }
+  return [...subproof(m - k, leaves.slice(k), false), computeRekorMerkleRoot(leaves.slice(0, k))];
+}
+
+export function computeRekorConsistencyProofHashes(
+  leaves: readonly Uint8Array[],
+  firstSize: number,
+  secondSize = leaves.length,
+): string[] {
+  if (!Number.isSafeInteger(firstSize) || !Number.isSafeInteger(secondSize) || firstSize <= 0 || firstSize > secondSize || secondSize > leaves.length) {
+    throw new Error('Invalid tree sizes for consistency proof');
+  }
+  if (firstSize === secondSize) return [];
+  return subproof(firstSize, leaves.slice(0, secondSize), true).map(b => b.toString('hex'));
+}
+
+/** RFC 6962 §2.1.2 consistency proof verification. */
+export function verifyRekorConsistencyProof(proof: RekorConsistencyProof): boolean {
+  try {
+    const { firstSize, secondSize } = proof;
+    if (!Number.isSafeInteger(firstSize) || !Number.isSafeInteger(secondSize) ||
+        firstSize <= 0 || secondSize < firstSize || !Array.isArray(proof.hashes)) {
+      return false;
+    }
+    const firstRoot = hexHash(proof.firstRootHash);
+    const secondRoot = hexHash(proof.secondRootHash);
+    if (firstSize === secondSize) {
+      return proof.hashes.length === 0 && firstRoot.equals(secondRoot);
+    }
+    if (proof.hashes.length === 0) return false;
+    const isExactPowerOfTwo = (firstSize & (firstSize - 1)) === 0;
+    const nodes = proof.hashes.map(hexHash);
+    let idx = 0;
+    let fn = firstSize - 1;
+    let sn = secondSize - 1;
+    while (fn % 2 === 1) {
+      fn = Math.floor(fn / 2);
+      sn = Math.floor(sn / 2);
+    }
+    let fr: Buffer;
+    let sr: Buffer;
+    if (isExactPowerOfTwo) {
+      fr = firstRoot;
+      sr = firstRoot;
+    } else {
+      fr = nodes[idx];
+      sr = nodes[idx];
+      idx += 1;
+    }
+    while (idx < nodes.length) {
+      const c = nodes[idx++];
+      if (sn === 0) return false;
+      if (fn % 2 === 1 || fn === sn) {
+        fr = rfcNodeHash(c, fr);
+        sr = rfcNodeHash(c, sr);
+        while (fn !== 0 && fn % 2 === 0) {
+          fn = Math.floor(fn / 2);
+          sn = Math.floor(sn / 2);
+        }
+      } else {
+        sr = rfcNodeHash(sr, c);
+      }
+      fn = Math.floor(fn / 2);
+      sn = Math.floor(sn / 2);
+    }
+    return sn === 0 && fr.equals(firstRoot) && sr.equals(secondRoot);
+  } catch {
+    return false;
+  }
+}
+
 function verifyLogSignature(key: KeyObject, data: Buffer, signature: Buffer): boolean {
   return verify(key.asymmetricKeyType === 'ed25519' ? null : 'sha256', data, key, signature);
 }
@@ -245,6 +355,23 @@ export class RekorLogClient {
       verifyVerifierStatement(bundle.envelope, verifier);
       return bundle.kind === 'offline' && bundle.status === 'pending-submission' &&
         bundle.envelopeSha256 === sha256(v3CanonicalJson(bundle.envelope)).toString('hex');
+    } catch { return false; }
+  }
+
+  verifyConsistency(proof: RekorConsistencyProof): boolean {
+    try {
+      if (!verifyRekorConsistencyProof(proof)) return false;
+      if (proof.firstCheckpoint) {
+        if (!verifyCheckpoint({ logIndex: 0, treeSize: proof.firstSize, rootHash: proof.firstRootHash, hashes: [], checkpoint: proof.firstCheckpoint }, this.#logKey!)) {
+          return false;
+        }
+      }
+      if (proof.secondCheckpoint) {
+        if (!verifyCheckpoint({ logIndex: 0, treeSize: proof.secondSize, rootHash: proof.secondRootHash, hashes: [], checkpoint: proof.secondCheckpoint }, this.#logKey!)) {
+          return false;
+        }
+      }
+      return true;
     } catch { return false; }
   }
 
