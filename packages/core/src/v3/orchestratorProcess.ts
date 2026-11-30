@@ -1,5 +1,10 @@
 import { assertPrincipalSeparation, v3CanonicalJson, type PrincipalIdentity, type WazirPrincipal } from './principals.js';
 import { verifyLeaseGrant, type LeaseContext, type LeaseGrant, type LeaseOperation } from './governanceKernel.js';
+import {
+  validateOrchestrationPlan,
+  type PreFlightPlanInput,
+  type PreFlightValidationResult,
+} from '../orchestration/groundedOrchestrator.js';
 
 export interface CallerLeaseProof {
   principalId: 'wazir-orch';
@@ -39,6 +44,10 @@ export class WazirOrchestratorProcess {
     if (options.enforceOsUser !== false) options.principal.assertCurrentProcess();
     this.#governor = Object.freeze({ ...options.principals.find(p => p.principalId === 'wazir-gov')! });
     this.#options = { ...options };
+  }
+
+  validatePreFlight(input: PreFlightPlanInput): PreFlightValidationResult {
+    return validateOrchestrationPlan(input);
   }
 
   dispatchStage(context: LeaseContext, grant: LeaseGrant): Promise<unknown> {

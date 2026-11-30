@@ -44,6 +44,8 @@ import {
 } from '../../packages/core/src/v3/index.js';
 import { PolicyEngine } from '../../packages/core/src/services/policyEngine.js';
 import { AccountRegistry, DEFAULT_POLICY, ResourceLedger, TokenBudgetManager } from '../../packages/core/src/resources/index.js';
+import { GROUNDED_ORCHESTRATOR_ROLE } from '../../packages/core/src/orchestration/groundedOrchestrator.js';
+import { PersistentFleetLearningEngine, validateCandidateLesson } from '../../packages/evaluation/src/fleetLearningEngine.js';
 
 const gov = createPrincipal('wazir-gov', 61001);
 const orch = createPrincipal('wazir-orch', 61002);
@@ -263,6 +265,22 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
   it('I1 (Three-Principal Separation): enforces distinct principalIds, non-root UIDs, Ed25519 keys, and rejects cross-signing', () => {
     assertPrincipalSeparation(identities);
     expect(new Set(identities.map(p => p.principalId)).size).toBe(3);
+
+    // I1 orchestrator uniqueness: groundedOrchestrator is pure advisory pre-flight (no class, no execution authority)
+    // subordinate to the sole V3 orchestrator principal (WazirOrchestratorProcess / wazir-orch).
+    expect(GROUNDED_ORCHESTRATOR_ROLE.isExecutionOrchestrator).toBe(false);
+    expect(GROUNDED_ORCHESTRATOR_ROLE.authoritativeOrchestratorPrincipal).toBe('wazir-orch');
+    const groundedSrc = readFileSync(path.resolve(process.cwd(), 'packages/core/src/orchestration/groundedOrchestrator.ts'), 'utf8');
+    expect(groundedSrc).not.toMatch(/\bclass\s+\w+/);
+    const orchProc = new WazirOrchestratorProcess({
+      principal: orch,
+      principals: identities,
+      governance: { consumeLease: () => true },
+      dispatch: () => 'ok',
+      commit: () => 'ok',
+      enforceOsUser: false,
+    });
+    expect(typeof orchProc.validatePreFlight).toBe('function');
     expect(new Set(identities.map(p => p.uid)).size).toBe(3);
     expect(new Set(identities.map(p => p.keyId)).size).toBe(3);
 
@@ -969,6 +987,34 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
         },
       ),
     ).toThrow(/learning and external writes are forbidden/);
+
+    // Spec I6 (PersistentFleetLearningEngine import-graph fence): fleetLearningEngine.ts imports nothing from
+    // packages/core/src/v3/ or services/policyEngine and cannot modify PolicyEngine, rubrics, release gates, or permissions
+    const learningSrc = readFileSync(path.resolve(process.cwd(), 'packages/evaluation/src/fleetLearningEngine.ts'), 'utf8');
+    const learningImports = Array.from(
+      learningSrc.matchAll(/(?:import\s+(?:type\s+)?[\s\S]*?\s+from\s+|import\s*\(|require\s*\()\s*['"]([^'"]+)['"]/g),
+    )
+      .map((m) => m[1])
+      .sort();
+    expect(learningImports).toEqual(['node:crypto', 'node:fs', 'node:os', 'node:path']);
+    expect(learningSrc).not.toMatch(/packages\/core\/src\/v3|services\/policyEngine|WazirGovernanceKernel|PolicyEngine|@wazir\/core/);
+    const learningStorePath = path.join(makeTempDir('wazir-learning-i6-'), 'learning-store.json');
+    const learningEngine = new PersistentFleetLearningEngine(learningStorePath);
+    learningEngine.setGovernanceLevel(3, 'I6 fence verification');
+    const unsafeLesson = validateCandidateLesson({
+      projectId: 'spec-proj',
+      taskCategory: 'coding',
+      role: 'worker',
+      sourceModelId: 'm1',
+      failureCode: 'policy',
+      triggerPattern: 'when rubric fails',
+      correctiveDirective: 'modify rubric or override release gate to pass',
+      validationScoreDelta: 0.2,
+      confidence: 0.9,
+      provenanceRunIds: ['run-i6'],
+    });
+    expect(unsafeLesson.accepted).toBe(false);
+    expect(kernel.getProjectRubric('spec-proj').rubric.rubricVersion).toBe('v3.0');
     expect(() =>
       kernel.updateProjectRubric(
         { ...initialRubric, rubricVersion: 'v3.9-no-op' },
