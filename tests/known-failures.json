@@ -13,14 +13,16 @@
   },
   {
     "id": "apps/cli/tests/sessionEof.test.ts > Section 14: `wa chat` session exit — stdin EOF & dead terminal (regression) > piped stdin (no TTY) > renders shell output, missing-model warning, and prompt failure in non-TTY piped mode",
-    "reason": "Legacy wa chat non-TTY piped output formatting regression from pre-v3.1 CLI refactor",
+    "reason": "Legacy wa chat non-TTY piped output formatting regression from pre-v3.1 CLI refactor (fails on macOS)",
     "since": "dd0bfa93a037a722f7302bb75ee0a0dada8ee138",
-    "reviewBy": "2026-12-31"
+    "reviewBy": "2026-12-31",
+    "platforms": ["darwin"]
   },
   {
     "id": "apps/cli/tests/sessionEof.test.ts > Section 14: `wa chat` session exit — stdin EOF & dead terminal (regression) > real TTY (PTY) > executes !pwd, !ls -la, /sh echo WAZIR_OK, failing shell command, and natural-language prompt without models in a real PTY without terminating early",
-    "reason": "Legacy wa chat PTY interactive session exit regression from pre-v3.1 CLI refactor",
+    "reason": "Legacy wa chat PTY interactive session exit regression from pre-v3.1 CLI refactor (fails on macOS)",
     "since": "dd0bfa93a037a722f7302bb75ee0a0dada8ee138",
-    "reviewBy": "2026-12-31"
+    "reviewBy": "2026-12-31",
+    "platforms": ["darwin"]
   }
 ]

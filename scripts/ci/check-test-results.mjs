@@ -103,6 +103,9 @@ for (const suite of testSuites) {
 
 const staleKnownFailures = [];
 for (const [id, entry] of knownFailures.entries()) {
+  if (Array.isArray(entry.platforms) && !entry.platforms.includes(process.platform)) {
+    continue;
+  }
   const observed = statusById.get(id);
   if (observed !== 'failed') {
     staleKnownFailures.push({
