@@ -214,11 +214,6 @@ export function validateCandidateLesson(input: CandidateLessonInput): AntiMemori
 }
 
 export class PersistentFleetLearningEngine {
-  readonly canModifyKernelPolicy = false as const;
-  readonly canModifyRubrics = false as const;
-  readonly canModifyReleaseGates = false as const;
-  readonly canModifyPermissions = false as const;
-
   private readonly storePath: string;
   private state: PersistedLearningStore;
 

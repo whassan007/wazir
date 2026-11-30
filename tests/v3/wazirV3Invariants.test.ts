@@ -988,13 +988,18 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
       ),
     ).toThrow(/learning and external writes are forbidden/);
 
-    // Spec I6 (PersistentFleetLearningEngine fence): learning engine cannot modify PolicyEngine, rubrics, release gates, or permissions
+    // Spec I6 (PersistentFleetLearningEngine import-graph fence): fleetLearningEngine.ts imports nothing from
+    // packages/core/src/v3/ or services/policyEngine and cannot modify PolicyEngine, rubrics, release gates, or permissions
+    const learningSrc = readFileSync(path.resolve(process.cwd(), 'packages/evaluation/src/fleetLearningEngine.ts'), 'utf8');
+    const learningImports = Array.from(
+      learningSrc.matchAll(/(?:import\s+(?:type\s+)?[\s\S]*?\s+from\s+|import\s*\(|require\s*\()\s*['"]([^'"]+)['"]/g),
+    )
+      .map((m) => m[1])
+      .sort();
+    expect(learningImports).toEqual(['node:crypto', 'node:fs', 'node:os', 'node:path']);
+    expect(learningSrc).not.toMatch(/packages\/core\/src\/v3|services\/policyEngine|WazirGovernanceKernel|PolicyEngine|@wazir\/core/);
     const learningStorePath = path.join(makeTempDir('wazir-learning-i6-'), 'learning-store.json');
     const learningEngine = new PersistentFleetLearningEngine(learningStorePath);
-    expect(learningEngine.canModifyKernelPolicy).toBe(false);
-    expect(learningEngine.canModifyRubrics).toBe(false);
-    expect(learningEngine.canModifyReleaseGates).toBe(false);
-    expect(learningEngine.canModifyPermissions).toBe(false);
     learningEngine.setGovernanceLevel(3, 'I6 fence verification');
     const unsafeLesson = validateCandidateLesson({
       projectId: 'spec-proj',
