@@ -3,23 +3,14 @@ services:
     image: ${WAZIR_HARNESS_IMAGE:-wazir-harness-sandbox:v31}
     container_name: ${WAZIR_HARNESS_CONTAINER:-wazir-harness-sshd}
     restart: unless-stopped
+    user: "990:990"
     privileged: false
     cap_drop:
       - ALL
-    cap_add:
-      - SETUID
-      - SETGID
-      - CHOWN
-      - DAC_OVERRIDE
-      - SYS_CHROOT
-      - AUDIT_WRITE
-      - SYS_ADMIN
-      - NET_ADMIN
-      - SYS_PTRACE
-      - DAC_READ_SEARCH
     security_opt:
-      - apparmor=unconfined
-      - seccomp=unconfined
+      - no-new-privileges:true
+      - apparmor=flatpak
+      - seccomp=./seccomp-bwrap-userns.json
     ports:
       - "${WAZIR_HARNESS_BIND_IP:-127.0.0.1}:${WAZIR_HARNESS_PORT:-2222}:2222"
     volumes:
