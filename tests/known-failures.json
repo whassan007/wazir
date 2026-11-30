@@ -40,16 +40,5 @@
     "issue": "https://github.com/whassan007/wazir/issues/22",
     "since": "dd0bfa93a037a722f7302bb75ee0a0dada8ee138",
     "reviewBy": "2026-12-31"
-  },
-  {
-    "id": "apps/cli/tests/fastOrchestrator.benchmark.test.ts > fast-orchestrator benchmark > executes deterministic single-shot shell commands with lower overhead than full orchestration",
-    "platform": "linux",
-    "platforms": ["linux"],
-    "error": "Error: Test timed out in 15000ms",
-    "suspectedCause": "Spawning 20 sequential PTY + full orchestration child processes exceeds 15000ms under 2-vCPU ubuntu-latest runner contention when the full 560-file Vitest suite runs concurrently.",
-    "reason": "2-vCPU ubuntu-latest CI runner timing exception for 15000ms PTY/orchestrator benchmark (timeout preserved unmodified)",
-    "issue": "https://github.com/whassan007/wazir/issues/21",
-    "since": "0d2fd9e",
-    "reviewBy": "2026-06-01"
   }
 ]
