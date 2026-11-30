@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { userInfo } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import {
   AcpHarnessDriver,
@@ -164,6 +164,18 @@ let handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void
 
 if (role === 'wazir-gov') {
   if (!workspaceRoot) throw new Error('wazir-gov requires --workspace or config.workspaceRoot');
+  let govOperatorToken = '';
+  try {
+    if (!operatorTokenFile || !existsSync(operatorTokenFile)) {
+      throw new Error('missing');
+    }
+    govOperatorToken = readFileSync(operatorTokenFile, 'utf8').trim();
+  } catch (err) {
+    throw new Error(`wazir-gov refuses to start without a readable, non-empty operator token file (${operatorTokenFile}): ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!govOperatorToken) {
+    throw new Error(`wazir-gov refuses to start without a readable, non-empty operator token file (${operatorTokenFile}): empty`);
+  }
   mkdirSync(path.dirname(ledgerPath), { recursive: true, mode: 0o700 });
   const ledger = new ResourceLedger(ledgerPath);
   const budget = new TokenBudgetManager(
@@ -185,7 +197,7 @@ if (role === 'wazir-gov') {
     ceilings: { tokens: 10_000_000, requests: 10_000, costUsd: 1000 },
     rekorClient,
     initialRubrics,
-    operatorToken,
+    operatorToken: govOperatorToken,
     enforceOsUser,
     requireCallerProof: true,
   });
@@ -393,38 +405,59 @@ if (role === 'wazir-gov') {
           activeRemoteCancel.delete(executionId);
         }
 
-        // Inspect actual changed files from the harness diff, validate via PolicyEngine checkpoint lease, then commit & bundle
-        const diffFilesRaw = execFileSync('ssh', [...sshBaseArgs, 'git-diff-files'], { encoding: 'utf8' }).trim();
-        const changedFiles = diffFilesRaw ? diffFilesRaw.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
-
+        // Fetch committed bundle from harness and compute changedFiles on the orchestrator from base..produced
+        const bundleBytes = execFileSync('ssh', [...sshBaseArgs, `git-commit-and-bundle ${executionId}`]);
+        let changedFiles: string[] = [];
         let producedCommitSHA = commitSHA;
         let bundleUrl: string | undefined;
-        if (changedFiles.length > 0) {
-          const checkpointReq: LeaseRequest = {
-            executionId,
-            stage: 'implement',
-            operation: 'checkpoint',
-            action: { tool: 'acp_harness', input: { commitSHA, changedFiles }, executionId },
-            ttlMs: 30_000,
-            budget: { accountId: 'dgx-harness', modelId: remoteModel, workload: 'coding', estimatedInputTokens: 0, estimatedOutputTokens: 0, requests: 1 },
-          };
-          const cpGrantResp = await signedFetch(`${govUrl}/v3/leases/grant`, 'POST', checkpointReq);
-          if (!cpGrantResp.ok) {
-            const err = await cpGrantResp.json().catch(() => ({})) as { error?: string };
-            return sendJson(res, 403, { error: err.error ?? `Diff policy lease denied: HTTP ${cpGrantResp.status}` });
+        if (bundleBytes.length > 0) {
+          if (!workspaceRoot) throw new Error('wazir-orch requires workspaceRoot to inspect commit bundle');
+          const tmpRepo = mkdtempSync(path.join(tmpdir(), 'wazir-orch-bundle-'));
+          try {
+            execFileSync('git', ['init', '--bare', tmpRepo]);
+            writeFileSync(path.join(tmpRepo, 'objects', 'info', 'alternates'), `${path.join(workspaceRoot, '.git', 'objects')}\n`);
+            const bundlePath = path.join(tmpRepo, 'bundle.git');
+            writeFileSync(bundlePath, bundleBytes);
+            execFileSync('git', ['-C', tmpRepo, 'fetch', bundlePath, 'HEAD']);
+            producedCommitSHA = assertValidCommitSha(
+              execFileSync('git', ['-C', tmpRepo, 'rev-parse', 'FETCH_HEAD'], { encoding: 'utf8' }).trim(),
+            );
+            execFileSync('git', ['-C', tmpRepo, 'merge-base', '--is-ancestor', commitSHA, producedCommitSHA]);
+            const diffFilesRaw = execFileSync(
+              'git',
+              ['-C', tmpRepo, 'diff', '--name-only', `${commitSHA}..${producedCommitSHA}`],
+              { encoding: 'utf8' },
+            ).trim();
+            changedFiles = diffFilesRaw ? diffFilesRaw.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
+          } finally {
+            rmSync(tmpRepo, { recursive: true, force: true });
           }
-          const cpGrant = await cpGrantResp.json() as LeaseGrant;
-          const cpProof: CallerLeaseProof = {
-            principalId: 'wazir-orch',
-            keyId: principal.identity.keyId,
-            signature: principal.sign(Buffer.from(`WazirConsumeLease/v3\n${cpGrant.leaseId}\n${cpGrant.executionId}\n${cpGrant.fencingToken}`)),
-          };
-          await governancePort.consumeLease(cpGrant, checkpointReq, cpProof);
 
-          const bundleBytes = execFileSync('ssh', [...sshBaseArgs, `git-commit-and-bundle ${executionId}`]);
-          producedCommitSHA = execFileSync('ssh', [...sshBaseArgs, 'git-rev-parse'], { encoding: 'utf8' }).trim();
-          commitBundles.set(executionId, bundleBytes);
-          bundleUrl = `http://${host}:${port}/v3/bundles/${encodeURIComponent(executionId)}`;
+          if (changedFiles.length > 0) {
+            const checkpointReq: LeaseRequest = {
+              executionId,
+              stage: 'implement',
+              operation: 'checkpoint',
+              action: { tool: 'acp_harness', input: { commitSHA, changedFiles }, executionId },
+              ttlMs: 30_000,
+              budget: { accountId: 'dgx-harness', modelId: remoteModel, workload: 'coding', estimatedInputTokens: 0, estimatedOutputTokens: 0, requests: 1 },
+            };
+            const cpGrantResp = await signedFetch(`${govUrl}/v3/leases/grant`, 'POST', checkpointReq);
+            if (!cpGrantResp.ok) {
+              const err = await cpGrantResp.json().catch(() => ({})) as { error?: string };
+              return sendJson(res, 403, { error: err.error ?? `Diff policy lease denied: HTTP ${cpGrantResp.status}` });
+            }
+            const cpGrant = await cpGrantResp.json() as LeaseGrant;
+            const cpProof: CallerLeaseProof = {
+              principalId: 'wazir-orch',
+              keyId: principal.identity.keyId,
+              signature: principal.sign(Buffer.from(`WazirConsumeLease/v3\n${cpGrant.leaseId}\n${cpGrant.executionId}\n${cpGrant.fencingToken}`)),
+            };
+            await governancePort.consumeLease(cpGrant, checkpointReq, cpProof);
+
+            commitBundles.set(executionId, bundleBytes);
+            bundleUrl = `http://${host}:${port}/v3/bundles/${encodeURIComponent(executionId)}`;
+          }
         }
 
         const verifyResp = await signedFetch(`${verUrl}/v3/verify`, 'POST', {

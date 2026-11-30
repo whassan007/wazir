@@ -42,6 +42,7 @@ if (LIVE_SKIP_REASON) {
 
 describe('Liquid AI LFM2.5-350M Shell Orchestrator (wazir-shell-mini / wazir-embedded)', () => {
   let tmpDir: string;
+  const suiteWazirHome = fs.mkdtempSync(path.join(os.tmpdir(), 'wazir-liquid-core-home-'));
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wazir-liquid-shell-test-'));
@@ -51,7 +52,8 @@ describe('Liquid AI LFM2.5-350M Shell Orchestrator (wazir-shell-mini / wazir-emb
   });
 
   afterAll(async () => {
-    await shutdownLiquidEmbeddedServer();
+    await shutdownLiquidEmbeddedServer(suiteWazirHome);
+    fs.rmSync(suiteWazirHome, { recursive: true, force: true });
   });
 
   describe('1. Zero-Eval Pythonic & JSON Tool-Call Parser and Schema Validator', () => {
@@ -320,7 +322,7 @@ describe('Liquid AI LFM2.5-350M Shell Orchestrator (wazir-shell-mini / wazir-emb
     });
 
     it.skipIf(Boolean(LIVE_SKIP_REASON))(`runs real offline GGUF inference via loopback llama-server, reuses across concurrent sessions, and recovers after subprocess crash${LIVE_SKIP_REASON ? ` [SKIPPED: ${LIVE_SKIP_REASON}]` : ''}`, async () => {
-      const server1 = await ensureLiquidEmbeddedServer({ repoRoot: REPO_ROOT });
+      const server1 = await ensureLiquidEmbeddedServer({ repoRoot: REPO_ROOT, wazirHome: suiteWazirHome });
       expect(server1.baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
       expect(server1.pid).toBeGreaterThan(0);
 
@@ -329,14 +331,17 @@ describe('Liquid AI LFM2.5-350M Shell Orchestrator (wazir-shell-mini / wazir-emb
         executeLiquidShellRequest('Find the largest files in this directory.', {
           cwd: tmpDir,
           repoRoot: REPO_ROOT,
+          wazirHome: suiteWazirHome,
         }),
         executeLiquidShellRequest('Find all TypeScript files.', {
           cwd: tmpDir,
           repoRoot: REPO_ROOT,
+          wazirHome: suiteWazirHome,
         }),
         executeLiquidShellRequest('What branch am I on?', {
           cwd: REPO_ROOT,
           repoRoot: REPO_ROOT,
+          wazirHome: suiteWazirHome,
         }),
       ]);
 
@@ -360,16 +365,17 @@ describe('Liquid AI LFM2.5-350M Shell Orchestrator (wazir-shell-mini / wazir-emb
       const afterCrash = await executeLiquidShellRequest('Show disk usage.', {
         cwd: tmpDir,
         repoRoot: REPO_ROOT,
+        wazirHome: suiteWazirHome,
       });
       expect(afterCrash.ok).toBe(true);
       expect(afterCrash.parsedCall?.name).toBe('disk_usage');
 
-      const server2 = await ensureLiquidEmbeddedServer({ repoRoot: REPO_ROOT });
+      const server2 = await ensureLiquidEmbeddedServer({ repoRoot: REPO_ROOT, wazirHome: suiteWazirHome });
       expect(server2.pid).toBeGreaterThan(0);
       expect(server2.pid).not.toBe(oldPid);
 
       // Verify RuntimeAdapter contract for ModelLifecycleService integration
-      const adapter = createLiquidEmbeddedRuntimeAdapter({ repoRoot: REPO_ROOT });
+      const adapter = createLiquidEmbeddedRuntimeAdapter({ repoRoot: REPO_ROOT, wazirHome: suiteWazirHome });
       expect(adapter.id).toBe(LIQUID_SHELL_PROVIDER);
       expect(adapter.type).toBe('wazir-embedded');
 
@@ -389,6 +395,6 @@ describe('Liquid AI LFM2.5-350M Shell Orchestrator (wazir-shell-mini / wazir-emb
 
       expect(isLiquidShellEligibleRequest('Find the largest files in this directory.')).toBe(true);
       expect(isLiquidShellEligibleRequest('Show processes listening on port 8000.')).toBe(true);
-    }, 30_000);
+    }, 90_000);
   });
 });

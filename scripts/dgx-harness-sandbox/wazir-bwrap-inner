@@ -32,6 +32,8 @@ done
 if [[ "$ACTION" == "probe" ]]; then
   echo "--- id ---"
   id
+  echo "--- /proc/self/status caps ---"
+  grep -E "^(Cap|NoNewPrivs)" /proc/self/status
   echo "--- /home/wael/.ssh ---"
   ls -la /home/wael/.ssh 2>&1 || true
   echo "--- write /etc/pwn ---"

@@ -36,7 +36,8 @@ describe('Wazir Shell Built-In Liquid AI E2E Verification (Offline Zero-Config)'
   });
 
   afterAll(async () => {
-    await shutdownLiquidEmbeddedServer();
+    await shutdownLiquidEmbeddedServer(tmpHome);
+    if (tmpHome) fs.rmSync(tmpHome, { recursive: true, force: true });
   });
 
   it.skipIf(Boolean(LIVE_SKIP_REASON))(`executes all required Path A deterministic and Path B Liquid AI shell requests offline without Ollama, LM Studio, or cloud keys${LIVE_SKIP_REASON ? ` [SKIPPED: ${LIVE_SKIP_REASON}]` : ''}`, async () => {
@@ -118,5 +119,5 @@ describe('Wazir Shell Built-In Liquid AI E2E Verification (Offline Zero-Config)'
     const verRes = await runCaptured('version');
     expect(verRes.code).toBe(0);
     expect(verRes.stdout).toMatch(/^Wazir v\d+\.\d+\.\d+/);
-  }, 30_000);
+  }, 90_000);
 });

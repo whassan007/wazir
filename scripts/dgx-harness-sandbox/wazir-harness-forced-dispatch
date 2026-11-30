@@ -17,19 +17,14 @@ case "$ACTION" in
   git-status)
     git -C /workspace/lorecraft status --porcelain
     ;;
-  git-diff-files)
-    git -C /workspace/lorecraft diff --name-only
-    git -C /workspace/lorecraft ls-files --others --exclude-standard
-    ;;
   git-commit-and-bundle)
     EXEC_ID="${ARG1:-exec}"
+    if [[ -z "$(git -C /workspace/lorecraft status --porcelain)" ]]; then
+      exit 0
+    fi
     git -C /workspace/lorecraft add -A
     git -C /workspace/lorecraft commit -m "acp(${EXEC_ID}): apply fix" >/dev/null
-    git -C /workspace/lorecraft rev-parse HEAD >&2
     git -C /workspace/lorecraft bundle create - HEAD -1
-    ;;
-  git-rev-parse)
-    git -C /workspace/lorecraft rev-parse HEAD
     ;;
   cancel)
     pkill -u wazir-harness -f 'qwen.*--acp' || true

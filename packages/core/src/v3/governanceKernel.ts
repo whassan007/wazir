@@ -432,12 +432,11 @@ export class WazirGovernanceKernel {
     rubric: ProjectRubric,
     changeControl: { ticketId: string; signature: string; callerSource?: string; operatorApprovalToken?: string },
   ): SignedProjectRubric {
-    const hasOperatorApproval = this.#operatorToken
-      ? Boolean(
-          changeControl?.operatorApprovalToken &&
-          verifyOperatorBearerToken({ authorization: `Bearer ${changeControl.operatorApprovalToken}` }, this.#operatorToken),
-        )
-      : Boolean(changeControl?.operatorApprovalToken);
+    const hasOperatorApproval = Boolean(
+      this.#operatorToken &&
+      changeControl?.operatorApprovalToken &&
+      verifyOperatorBearerToken({ authorization: `Bearer ${changeControl.operatorApprovalToken}` }, this.#operatorToken),
+    );
     if (
       !changeControl ||
       changeControl.callerSource === 'learning' ||

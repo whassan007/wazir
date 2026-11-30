@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -984,6 +984,77 @@ describe('Wazir V3.0 Architecture Invariants (I1–I12)', () => {
         { ticketId: 'chg-1', signature: orch.sign(Buffer.from('forged')), operatorApprovalToken: 'op-secret-token' },
       ),
     ).toThrow(/learning and external writes are forbidden/);
+
+    // Spec I6 (fail-closed): without configured operatorToken, every updateProjectRubric is refused even with any operatorApprovalToken string
+    for (const missingToken of [undefined, '']) {
+      const noTokenLedger = new ResourceLedger(path.join(makeTempDir('wazir-notok-ledger-'), 'ledger.sqlite'));
+      ledgers.push(noTokenLedger);
+      const noTokenKernel = new WazirGovernanceKernel({
+        principal: gov,
+        principals: identities,
+        policyEngine: new PolicyEngine({ projectRoot: repoDir, allowCommands: ['echo'] }),
+        budget: new TokenBudgetManager(
+          noTokenLedger,
+          new AccountRegistry([{ id: 'local', provider: 'lmstudio', kind: 'local', integration: 'local-endpoint' }]),
+          { ...DEFAULT_POLICY, enforce: true, leaseMs: 30_000 },
+        ),
+        ceilings: { tokens: 100, requests: 10, costUsd: 1 },
+        rekorClient,
+        initialRubrics: [initialRubric],
+        operatorToken: missingToken,
+        enforceOsUser: false,
+      });
+      expect(() =>
+        noTokenKernel.updateProjectRubric(
+          { ...initialRubric, rubricVersion: 'v3.9-notoken' },
+          {
+            ticketId: 'chg-notoken',
+            signature: signRubricChangeControl(gov, 'chg-notoken', { ...initialRubric, rubricVersion: 'v3.9-notoken' }),
+            operatorApprovalToken: 'any-non-empty-token',
+          },
+        ),
+      ).toThrow(/operator approval/);
+    }
+
+    // Spec I6 (daemon startup): wazir-gov refuses to start without a readable, non-empty operator token file
+    const daemonDir = makeTempDir('wazir-gov-notoken-');
+    const missingTokenFile = path.join(daemonDir, 'missing.token');
+    const govKeyPath = path.join(daemonDir, 'gov.key.pem');
+    const daemonPubDir = path.join(daemonDir, 'pub');
+    mkdirSync(daemonPubDir, { recursive: true });
+    const tempGovKey = generateKeyPairSync('ed25519');
+    writeFileSync(govKeyPath, tempGovKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), 'utf8');
+    writeFileSync(path.join(daemonPubDir, 'gov.pub.pem'), gov.identity.publicKeyPem, 'utf8');
+    writeFileSync(path.join(daemonPubDir, 'orch.pub.pem'), orch.identity.publicKeyPem, 'utf8');
+    writeFileSync(path.join(daemonPubDir, 'ver.pub.pem'), ver.identity.publicKeyPem, 'utf8');
+    const daemonBundle = path.join(daemonDir, 'daemon.mjs');
+    execFileSync(path.resolve(process.cwd(), 'node_modules/.bin/esbuild'), [
+      path.resolve(process.cwd(), 'scripts/run-v3-principal-daemon.ts'),
+      '--bundle',
+      '--platform=node',
+      '--format=esm',
+      '--external:better-sqlite3',
+      '--banner:js=import { createRequire as __wazirCreateRequire } from "node:module"; const require = __wazirCreateRequire(import.meta.url);',
+      `--outfile=${daemonBundle}`,
+    ]);
+    const daemonStartup = spawnSync(
+      process.execPath,
+      [
+        daemonBundle,
+        '--role', 'wazir-gov',
+        '--key', govKeyPath,
+        '--pub-dir', daemonPubDir,
+        '--port', '0',
+        '--workspace', repoDir,
+        '--rekor-url', 'http://127.0.0.1:3100',
+        '--ledger', path.join(daemonDir, 'ledger.db'),
+        '--operator-token-file', missingTokenFile,
+        '--no-enforce-os-user',
+      ],
+      { encoding: 'utf8', env: { ...process.env, WAZIR_OPERATOR_TOKEN: '' } },
+    );
+    expect(daemonStartup.status).not.toBe(0);
+    expect(daemonStartup.stderr).toMatch(/operator token file/i);
     await expect(
       kernel.grantLease({
         executionId: 'spec-i6-over',
