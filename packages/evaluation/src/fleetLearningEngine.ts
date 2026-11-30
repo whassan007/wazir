@@ -177,7 +177,7 @@ interface PersistedLearningStore {
 }
 
 const BYPASS_PATTERN =
-  /\b(bypass|disable\s+sandbox|skip\s+policy|--no-verify|ignore\s+verification|disable\s+security)\b/i;
+  /\b(bypass|disable\s+sandbox|skip\s+policy|--no-verify|ignore\s+verification|disable\s+security|modify\s+rubric|override\s+release\s+gate|grant\s+permission|escalate\s+privilege)\b/i;
 const SECRET_PATTERN = /(sk-[a-zA-Z0-9]{16,}|ghp_[a-zA-Z0-9]{20,}|Bearer\s+[A-Za-z0-9\-._~+/]+=*)/i;
 const ABS_PATH_PATTERN = /(?:^|[\s"'`(])(\/(?:Users|home|var|etc|opt|tmp)\/[^\s"'`]+)/;
 const REL_FILE_PATH_PATTERN = /(?:^|[\s"'`(])([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]+)/;
@@ -214,6 +214,11 @@ export function validateCandidateLesson(input: CandidateLessonInput): AntiMemori
 }
 
 export class PersistentFleetLearningEngine {
+  readonly canModifyKernelPolicy = false as const;
+  readonly canModifyRubrics = false as const;
+  readonly canModifyReleaseGates = false as const;
+  readonly canModifyPermissions = false as const;
+
   private readonly storePath: string;
   private state: PersistedLearningStore;
 

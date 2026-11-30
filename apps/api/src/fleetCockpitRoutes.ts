@@ -28,12 +28,14 @@ const DEFAULT_COCKPIT_HOSTS: ControlPlaneHostDTO[] = [
 export interface FleetCockpitRouteOptions {
   auth: {
     requireOperator: (req: Request, res: Response, next: NextFunction) => void;
+    requireViewerOrOperator?: (req: Request, res: Response, next: NextFunction) => void;
   };
   wazirHome: string;
   learningEngine?: PersistentFleetLearningEngine;
 }
 
 export function registerFleetCockpitRoutes(app: Express, options: FleetCockpitRouteOptions): void {
+  const requireViewer = options.auth.requireViewerOrOperator ?? options.auth.requireOperator;
   const learning =
     options.learningEngine ??
     new PersistentFleetLearningEngine(path.join(options.wazirHome, 'learning-store.json'));
@@ -105,7 +107,7 @@ export function registerFleetCockpitRoutes(app: Express, options: FleetCockpitRo
     learning: learning.getSummary(projectId),
   });
 
-  app.get('/api/v1/control-plane/snapshot', (req: Request, res: Response) => {
+  app.get('/api/v1/control-plane/snapshot', requireViewer, (req: Request, res: Response) => {
     const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
     res.json(buildSnapshot(projectId));
   });
@@ -217,7 +219,7 @@ export function registerFleetCockpitRoutes(app: Express, options: FleetCockpitRo
     res.status(201).json(run);
   });
 
-  app.get('/api/v1/control-plane/runs/:runId', (req: Request, res: Response) => {
+  app.get('/api/v1/control-plane/runs/:runId', requireViewer, (req: Request, res: Response) => {
     const run = runs.get(String(req.params.runId));
     if (!run) {
       res.status(404).json({ error: 'Run not found' });
@@ -226,7 +228,7 @@ export function registerFleetCockpitRoutes(app: Express, options: FleetCockpitRo
     res.json(run);
   });
 
-  app.get('/api/v1/control-plane/events', (req: Request, res: Response) => {
+  app.get('/api/v1/control-plane/events', requireViewer, (req: Request, res: Response) => {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -247,7 +249,7 @@ export function registerFleetCockpitRoutes(app: Express, options: FleetCockpitRo
     });
   });
 
-  app.get('/api/v1/control-plane/learning', (req: Request, res: Response) => {
+  app.get('/api/v1/control-plane/learning', requireViewer, (req: Request, res: Response) => {
     const projectId = typeof req.query.projectId === 'string' && req.query.projectId ? req.query.projectId : 'default';
     res.json({
       summary: learning.getSummary(projectId),

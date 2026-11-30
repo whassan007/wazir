@@ -1,5 +1,12 @@
 import path from 'node:path';
 
+export const GROUNDED_ORCHESTRATOR_ROLE = Object.freeze({
+  module: 'groundedOrchestrator',
+  authority: 'advisory-preflight-only',
+  isExecutionOrchestrator: false,
+  authoritativeOrchestratorPrincipal: 'wazir-orch',
+} as const);
+
 export type OrchestrationStageState =
   | 'planned'
   | 'preflight_validated'

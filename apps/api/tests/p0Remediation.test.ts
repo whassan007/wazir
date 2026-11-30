@@ -175,11 +175,26 @@ const MATRIX: Record<string, Scope> = {
 
   // Public portal & telemetry ingestion/admin routes
   'GET /api/v1/public/demo-fleet': 'public',
+  'GET /api/v1/public/control-plane-demo': 'public',
   'POST /api/v1/public/commercial-license': 'public',
   'POST /api/v1/diagnostics/events': 'public',
   'GET /api/v1/diagnostics/issues': 'viewer',
   'DELETE /api/v1/diagnostics/events': 'viewer',
   'POST /api/v1/diagnostics/triage': 'viewer',
+
+  // Unified control-plane cockpit routes
+  'GET /api/v1/control-plane/snapshot': 'viewer',
+  'POST /api/v1/control-plane/plan': 'operator',
+  'POST /api/v1/control-plane/runs': 'operator',
+  'GET /api/v1/control-plane/runs/:runId': 'viewer',
+  'GET /api/v1/control-plane/events': 'viewer',
+  'GET /api/v1/control-plane/learning': 'viewer',
+  'POST /api/v1/control-plane/learning/observations': 'operator',
+  'POST /api/v1/control-plane/learning/lessons': 'operator',
+  'POST /api/v1/control-plane/learning/governance': 'operator',
+  'POST /api/v1/control-plane/learning/rollback': 'operator',
+  'POST /api/v1/control-plane/learning/benchmark': 'operator',
+  'POST /api/v1/control-plane/hosts/:hostId/wake': 'operator',
 
   // OS Engine & Ubuntu runtime routes
   'GET /api/v1/os/engine': 'viewer',
