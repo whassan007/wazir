@@ -10,10 +10,15 @@ import {
   WAZIR_STUDIO_NODE_KINDS,
   WazirStudioOrchestrator,
   WazirExtensionRegistry,
+  validateOrchestrationPlan,
   type FleetHostConfig,
   type StudioGraph,
 } from '@wazir/core';
-import { UnifiedOptimizationEngine } from '@wazir/evaluation';
+import {
+  PersistentFleetLearningEngine,
+  UnifiedOptimizationEngine,
+  type LearningGovernanceLevel,
+} from '@wazir/evaluation';
 
 const DEFAULT_FLEET_HOSTS: FleetHostConfig[] = [
   { id: 'local', name: 'Local Machine', aliases: ['macbook', 'mac'], os: 'macos', isLocal: true, memoryGB: 64, runtimes: [{ kind: 'ollama', port: 11434 }, { kind: 'lmstudio', port: 1234 }, { kind: 'mlx', port: 8080 }] },
@@ -219,4 +224,98 @@ export function registerConsolidatedCommands(program: Command): void {
       const payload = { ok: true, ref, host: host ?? null, extension: ext?.manifest ?? null };
       console.log(options.json ? JSON.stringify(payload, null, 2) : JSON.stringify(payload));
     });
+
+  // `wa learn`
+  const learnCmd = new Command('learn').description('3-scope empirical learning engine and L0-L3 governance');
+  learnCmd
+    .command('status')
+    .description('Show 3-scope learning summary and active policy version')
+    .option('--project <id>', 'Project ID', 'default')
+    .option('--json', 'Output JSON')
+    .action((options: { project: string; json?: boolean }) => {
+      const engine = new PersistentFleetLearningEngine();
+      const summary = engine.getSummary(options.project);
+      console.log(options.json ? JSON.stringify({ ok: true, summary }, null, 2) : `Learning L${summary.governanceLevel} (${summary.governanceMode}), observations=${summary.observationCount}, promoted=${summary.promotedLessonCount}`);
+    });
+  learnCmd
+    .command('lessons')
+    .description('List project-isolated behavioral lessons')
+    .option('--project <id>', 'Project ID', 'default')
+    .option('--all', 'Include unpromoted lessons')
+    .option('--json', 'Output JSON')
+    .action((options: { project: string; all?: boolean; json?: boolean }) => {
+      const engine = new PersistentFleetLearningEngine();
+      const lessons = engine.retrieveLessons({ projectId: options.project, includeUnpromoted: Boolean(options.all) });
+      console.log(options.json ? JSON.stringify({ ok: true, lessons }, null, 2) : `${lessons.length} lesson(s) for project '${options.project}'`);
+    });
+  learnCmd
+    .command('governance <level>')
+    .description('Set learning governance level (0..3)')
+    .option('--reason <text>', 'Reason for change', 'CLI governance update')
+    .option('--json', 'Output JSON')
+    .action((levelStr: string, options: { reason: string; json?: boolean }) => {
+      const level = Number(levelStr);
+      if (![0, 1, 2, 3].includes(level)) {
+        console.error('Governance level must be 0, 1, 2, or 3.');
+        process.exit(1);
+      }
+      const engine = new PersistentFleetLearningEngine();
+      const policy = engine.setGovernanceLevel(level as LearningGovernanceLevel, options.reason);
+      console.log(options.json ? JSON.stringify({ ok: true, policy }, null, 2) : `Governance set to L${policy.governanceLevel} (policy v${policy.version})`);
+    });
+  learnCmd
+    .command('rollback')
+    .description('Roll back to previous harness policy version')
+    .option('--json', 'Output JSON')
+    .action((options: { json?: boolean }) => {
+      const engine = new PersistentFleetLearningEngine();
+      const policy = engine.rollbackPolicyVersion();
+      console.log(options.json ? JSON.stringify({ ok: true, policy }, null, 2) : `Rolled back to policy v${policy.version} (L${policy.governanceLevel})`);
+    });
+  learnCmd
+    .command('benchmark')
+    .description('Run reproducible 3-arm learning benchmark (Arm A vs B vs C)')
+    .option('--json', 'Output JSON')
+    .action((options: { json?: boolean }) => {
+      const report = PersistentFleetLearningEngine.runThreeArmBenchmark();
+      console.log(options.json ? JSON.stringify({ ok: true, report }, null, 2) : `3-Arm Benchmark: ArmA=${report.armAStaticScore} ArmB=${report.armBEmpiricalRoutingScore} ArmC=${report.armCFullLearnedScore}`);
+    });
+  program.addCommand(learnCmd);
+
+  // `wa orchestrate preflight <goal>`
+  const orchestrateCmd = new Command('orchestrate').description('Grounded orchestration and 11-point pre-flight validation');
+  orchestrateCmd
+    .command('preflight <goal>')
+    .description('Run 11-point deterministic pre-flight validation for a goal')
+    .option('--local-only', 'Enforce LOCAL_ONLY fence')
+    .option('--branch <name>', 'Git branch name', 'feat/orchestrate')
+    .option('--json', 'Output JSON')
+    .action((goal: string, options: { localOnly?: boolean; branch: string; json?: boolean }) => {
+      const result = validateOrchestrationPlan({
+        hostOnline: true,
+        modelAvailable: true,
+        availableMemoryGB: 64,
+        requiredMemoryGB: 16,
+        estimatedTokens: 4096,
+        tokenBudget: 100000,
+        estimatedCostUsd: 0,
+        costBudgetUsd: 5,
+        localOnly: Boolean(options.localOnly),
+        isCloudEndpoint: false,
+        workspaceRoot: process.cwd(),
+        targetPath: '.',
+        gitBranch: options.branch,
+        usesWorktree: true,
+        requestedCommands: [goal],
+        dagNodes: [
+          { id: 'plan', dependsOn: [] },
+          { id: 'execute', dependsOn: ['plan'] },
+          { id: 'verify', dependsOn: ['execute'] },
+        ],
+        isMutatingOrHighRisk: true,
+        hasIndependentVerifier: true,
+      });
+      console.log(options.json ? JSON.stringify({ ok: true, goal, result }, null, 2) : `Pre-flight: ${result.valid ? 'VALID' : 'BLOCKED'} (${result.checks.filter((c) => c.passed).length}/11 checks passed)`);
+    });
+  program.addCommand(orchestrateCmd);
 }

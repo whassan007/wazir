@@ -251,3 +251,45 @@ details.faq-item p { margin: 12px 0 0; color: var(--text-secondary); max-width: 
   0%, 100% { opacity: 0.35; }
   50% { opacity: 1; }
 }
+
+/* Wazir Fleet Cockpit Dark Theme & Surface Switcher */
+[data-theme="dark"] {
+  --bg: #0b1220;
+  --bg-elevated: #131c31;
+  --surface-soft: #1e293b;
+  --surface-hover: #263549;
+  --text: #e2e8f0;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --border: rgba(226, 232, 240, 0.12);
+  --border-strong: rgba(226, 232, 240, 0.24);
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --terminal-bg: #070b14;
+  --terminal-text: #e2e8f0;
+  --terminal-muted: #94a3b8;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --learn: #a78bfa;
+}
+
+.switcher-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.switcher-panel.hidden { display: none; }
+.cockpit-preview {
+  background: #0b1220;
+  color: #e2e8f0;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 16px;
+  padding: 20px;
+}
+.flow-pill-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.flow-node-chip {
+  background: #131c31;
+  border: 1px solid rgba(226, 232, 240, 0.16);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+}
+.flow-node-chip.ok { border-color: rgba(74, 222, 128, 0.5); }
+.flow-node-chip.learn { border-color: rgba(167, 139, 250, 0.55); }

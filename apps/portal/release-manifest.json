@@ -1,5 +1,5 @@
 {
-  "name": "Wazir AI OS",
+  "name": "Wazir + Fleet",
   "version": "0.5.0",
   "sourceCommit": "62e0fe02cfa679153831cbcfa3440b57a143c1b1",
   "releasedAt": "2026-11-28T04:55:42.098Z",
@@ -107,7 +107,7 @@
       "filename": "Wazir-Mission-Control-0.5.0-macos-arm64.tar.gz",
       "artifactType": "app-bundle",
       "os": "macos",
-      "platform": "macOS Apple Silicon (Mission Control.app)",
+      "platform": "macOS Apple Silicon (Wazir Fleet / Mission Control.app)",
       "arch": "arm64",
       "channel": "development",
       "requirements": "macOS 14+ (Apple Silicon); Node.js >= 22.13.0 for local API/Web",

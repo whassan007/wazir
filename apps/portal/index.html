@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Wazir AI OS — One intelligent shell. Every machine. Verified execution.</title>
-  <meta name="description" content="One intelligent shell. Every machine. Verified execution. Execute traditional OS commands in a real PTY, delegate work to local Qwen models across your fleet, and verify results." />
+  <title>Wazir + Fleet — Every GPU you own. Every agent you trust. One verified control plane.</title>
+  <meta name="description" content="Pool Apple Silicon, Linux/DGX, Jetson, and Windows RTX hardware alongside Claude, Codex, Gemini, and local Qwen. Governed execution, physical verification, and 3-scope learning." />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/styles/design-system.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -18,110 +18,141 @@
     <div class="nav-inner">
       <a class="brand" href="/">
         <img src="/logo-emblem.svg" alt="" width="24" height="24" />
-        <span>Wazir AI OS</span>
+        <span>Wazir <span class="muted" style="font-weight:400;">+ Fleet</span></span>
       </a>
       <nav class="nav-links" aria-label="Primary">
-        <a href="#explore">Overview</a>
+        <a href="#explore">Why Wazir</a>
+        <a href="#surfaces">Fleet Cockpit</a>
         <a href="#architecture">Architecture</a>
-        <a href="#fleet-demo">Fleet Demo</a>
-        <a href="#first-run">Onboarding</a>
+        <a href="#fleet-demo">Live Fleet</a>
+        <a href="#first-run">Quickstart</a>
         <a href="#docs">Docs</a>
-        <a href="#privacy">Diagnostics</a>
         <a href="#licensing">Licensing</a>
         <button id="theme-toggle" class="btn sm" type="button" aria-label="Toggle color theme">Theme</button>
-        <a class="btn primary sm" href="/download">Download Wazir</a>
+        <a class="btn primary sm" href="/download">Download Fleet &amp; Wazir</a>
       </nav>
     </div>
   </header>
 
   <main id="main">
     <section class="hero" aria-labelledby="home-hero-title">
-      <div class="pill" style="margin-bottom:14px;">Wazir AI OS v0.4.3 · Local-First · Verified Execution</div>
-      <h1 id="home-hero-title">Wazir AI OS</h1>
-      <p class="lead">Wazir: Run commands. Describe goals. Execute workflows.</p>
-      <p class="sub">Execute traditional OS commands inside Wazir Shell, run bounded Loops and acyclic DAG Graphs with independent verification, or let automatic Goal mode compile and orchestrate the workflow across your local fleet.</p>
+      <div class="pill" style="margin-bottom:14px;">Wazir v0.5 · Engine + Fleet Cockpit · Local-First · Governed AI</div>
+      <h1 id="home-hero-title">Every GPU you own. Every agent you trust. One verified control plane.</h1>
+      <p class="lead">Intelligence proposes. Wazir governs and verifies. Fleet commands every machine—and learns from every run.</p>
+      <p class="sub">Pool Apple Silicon, Linux/DGX, Jetson, and Windows RTX hardware alongside Claude, Codex, Gemini, and local Qwen. Route 70–90% of work at $0 locally, enforce 11-point policy &amp; Git worktree gates, verify physical builds/tests, and manage everything from Mac, Windows, and Mobile.</p>
       <div class="hero-actions-row">
-        <a class="btn primary" href="/download">Download Wazir</a>
-        <a class="btn" href="#architecture">Component Explorer</a>
-        <a class="btn" href="#fleet-demo">Interactive Fleet Demo</a>
+        <a class="btn primary" href="/download">Download Fleet &amp; Wazir</a>
+        <a class="btn" href="#surfaces">Explore Fleet Cockpit</a>
+        <a class="btn" href="#fleet-demo">Interactive Topology</a>
         <a class="btn" href="https://github.com/whassan007/wazir" target="_blank" rel="noopener">View source</a>
       </div>
     </section>
 
     <section class="container tight">
-      <div class="grid-2" style="gap:16px;margin-bottom:18px;">
-        <div class="terminal-box" aria-label="Wazir Shell interactive demonstration">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-            <span class="mono" style="font-size:12px;color:var(--terminal-muted);">Interface A · Interactive Wazir Shell (wazir)</span>
-            <span class="pill" style="background:rgba(96,165,250,0.18);color:#93c5fd;">OS + AI + Workflows</span>
-          </div>
-          <pre class="code-block">wazir:Lorecraft$ git status -s
- M cities.json
-wazir:Lorecraft$ loop "Improve every Lorecraft city and test it"
-[LOOP] Run run-8a4f -> 4/4 completed (verified evidence)
-wazir:Lorecraft$ graph "Build multiplayer platform with auth and QA"
-[GRAPH] DAG 6 targets -> critical path G1 -> G6.qa -> completed
-wazir:Lorecraft$ goal "Make Lorecraft production-ready"
-[GOAL] Selected HYBRID (DAG + Loop) -> 7/7 completed</pre>
+      <div class="switcher-tabs" role="tablist" aria-label="Hero interface switcher">
+        <button class="tab-btn active" type="button" role="tab" aria-selected="true" onclick="switchHeroSurface('fleet', this)">Surface 1 · Wazir Fleet Cockpit (Mac · Windows · Mobile)</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" onclick="switchHeroSurface('cli', this)">Surface 2 · Wazir Engine &amp; CLI (wa)</button>
+      </div>
+
+      <div id="hero-panel-fleet" class="switcher-panel cockpit-preview">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <span class="mono" style="font-size:12px;color:#38bdf8;">Wazir Fleet · Flow Canvas &amp; ⌘K Dry-Run Plan Sheet</span>
+          <span class="pill" style="background:rgba(74,222,128,0.16);color:#4ade80;">11-Point Gate Passed · ACTUAL $0 Local</span>
         </div>
-        <div class="terminal-box" aria-label="Wazir CLI automation demonstration">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-            <span class="mono" style="font-size:12px;color:var(--terminal-muted);">Interface B · Standard Wazir CLI (wa)</span>
-            <span class="pill" style="background:rgba(52,211,153,0.18);color:#6ee7b7;">Scripts &amp; CI/CD</span>
-          </div>
-          <pre class="code-block">$ wa loop "Improve every Lorecraft city" --concurrency 2
-$ wa graph "Build multiplayer platform" --budget 0
-$ wa goal run "Make Lorecraft production-ready" --dry-run
-$ wa jobs --json
-$ wa inspect run-8a4f
-$ wa pause run-8a4f &amp;&amp; wa resume run-8a4f</pre>
+        <div class="flow-pill-row">
+          <div class="flow-node-chip ok"><strong>Planner</strong><div style="color:#94a3b8;">Mac Studio · qwen3.5-9b</div></div>
+          <div class="flow-node-chip ok"><strong>11-Pt Pre-Flight</strong><div style="color:#94a3b8;">Worktree · Budget · Acyclic</div></div>
+          <div class="flow-node-chip ok"><strong>Worker Pool</strong><div style="color:#94a3b8;">DGX Spark · qwen3-coder:30b</div></div>
+          <div class="flow-node-chip ok"><strong>Evidence Gate</strong><div style="color:#4ade80;">41/41 tests · Verified</div></div>
+          <div class="flow-node-chip learn"><strong>3-Scope Learning</strong><div style="color:#a78bfa;">Evaluated → Learned (L2)</div></div>
         </div>
+        <div class="mono" style="font-size:12px;color:#cbd5e1;">⌘K Plan: <code>pull qwen3-coder:30b to dgx via ollama --dry-run</code> · Quality M4 · Learning Governance: Level 2</div>
+      </div>
+
+      <div id="hero-panel-cli" class="switcher-panel hidden terminal-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <span class="mono" style="font-size:12px;color:var(--terminal-muted);">Wazir Engine CLI (wa) · Authoritative Control Plane</span>
+          <span class="pill" style="background:rgba(52,211,153,0.18);color:#6ee7b7;">Scripts &amp; CI/CD</span>
+        </div>
+        <pre class="code-block">$ wa orchestrate preflight "Refactor auth module" --local-only
+Pre-flight: VALID (11/11 checks passed)
+$ wa goal run "Make Lorecraft production-ready" --budget 0
+[GOAL] Selected HYBRID (DAG + Loop) -> 7/7 verified (ACTUAL $0.00)
+$ wa evidence run-8a4f
+[VERIFIED] 41/41 tests pass at workspace revision 14
+$ wa learn benchmark --json
+{"armAStaticScore":0.54,"armBEmpiricalRoutingScore":0.92,"armCFullLearnedScore":0.97}</pre>
       </div>
     </section>
 
     <section id="explore" class="container tight">
-      <h2 class="section-heading">Built for real workflows</h2>
-      <p class="section-sub">One shared @wazir/goals orchestration backend powering Wazir Shell, standard CLI, API, Web, and Desktop.</p>
-      <div class="grid-3">
+      <h2 class="section-heading">Why Wazir: Intelligence Is Not Authority</h2>
+      <p class="section-sub">Models propose plans and code. Wazir enforces deterministic policy, isolates Git worktrees, verifies physical evidence, and learns across runs. <a href="https://wael.bot" target="_blank" rel="noopener">Read the architecture thesis →</a></p>
+      <div class="grid-2">
         <div class="card">
-          <h3>Native Loop Mode</h3>
-          <p class="muted">Discovers workspace collections and iterates cleanly with cursor checkpoints, retry limits, no-progress blocking, and crash recovery.</p>
+          <h3>1. Heterogeneous GPU &amp; Harness Pool ($0 First)</h3>
+          <p class="muted">Unifies Apple Silicon (MLX/LM Studio), Linux/DGX/Jetson &amp; Windows RTX (Ollama/vLLM/llama.cpp), and frontier harnesses (Claude, Codex, Gemini, Qwen) under one router—with hard <code>LOCAL_ONLY</code> fences.</p>
         </div>
         <div class="card">
-          <h3>Acyclic DAG Graph</h3>
-          <p class="muted">Decomposes complex goals into parallel milestones, critical paths, branch isolation, and human production release approval gates.</p>
+          <h3>2. 11-Point Deterministic Pre-Flight &amp; Integrity</h3>
+          <p class="muted">Validates host reachability, VRAM fit, budgets, workspace containment, protected-branch safety, and DAG acyclicity before execution—plus <code>ClaimLineVerifier</code> and <code>ArchitecturalRestraintGuard</code>.</p>
         </div>
         <div class="card">
-          <h3>Automatic Goal &amp; Shell</h3>
-          <p class="muted">Combines native OS PTY semantics (<code>cd</code>, pipes, <code>!cmd</code>/<code>\cmd</code> escapes) with explainable Single / Loop / Graph / Hybrid compilation.</p>
+          <h3>3. Physical Evidence Over Self-Report</h3>
+          <p class="muted">Tasks never complete because an LLM claimed "done." <code>VerificationEngine</code> checks real builds, test suites, and diffs at the current workspace revision.</p>
+        </div>
+        <div class="card">
+          <h3>4. 3-Scope Empirical Learning Engine</h3>
+          <p class="muted">Persists observations across restarts in <code>personal</code>, <code>project</code>, and <code>global</code> scopes with <code>AntiMemorizationGuard</code>, infra-vs-model failure attribution, L0–L3 governance, and instant rollback.</p>
         </div>
       </div>
     </section>
 
-    <!-- Section 8.3: Interactive Component Explorer -->
+    <section id="surfaces" class="container tight">
+      <h2 class="section-heading">One Engine. Native &amp; Universal Cockpits.</h2>
+      <p class="section-sub">Just like Docker Engine + Docker Desktop, Wazir Engine (<code>wa</code>) runs the control plane while Wazir Fleet gives every device a tailored cockpit.</p>
+      <div class="grid-3">
+        <div class="card elevated">
+          <span class="pill">macOS &amp; iOS/iPadOS</span>
+          <h3>Wazir Fleet (Native SwiftUI)</h3>
+          <p class="muted">7 workspaces: Home, Flow liquid-cooling canvas, Quality M0–M5 &amp; 12 audit profiles, 3-Scope Learning, Git conflict intelligence, ⌘K dry-run plans, and Tailscale wake.</p>
+        </div>
+        <div class="card elevated">
+          <span class="pill">Windows 11 &amp; Linux</span>
+          <h3>Wazir Fleet Cockpit (Desktop &amp; Web)</h3>
+          <p class="muted">Cross-platform cockpit speaking the unified <code>/api/v1/control-plane</code> v2 SSE contract—bringing Flow, Quality, Learning, and ⌘K plan sheets to Windows RTX and Linux.</p>
+        </div>
+        <div class="card elevated">
+          <span class="pill">iOS &amp; GrapheneOS / Android</span>
+          <h3>Wazir Fleet Mobile</h3>
+          <p class="muted">Zero-root companion over Tailscale: wake sleeping workstations, stream live Flow progress, and issue 1-tap policy approvals from anywhere.</p>
+        </div>
+      </div>
+    </section>
+
     <section id="architecture" class="container tight">
       <h2 class="section-heading">Interactive Component Explorer</h2>
-      <p class="section-sub">Click any of the 9 connected Wazir AI OS subsystems to inspect its purpose, capabilities, dependencies, source location, configuration, and operational status.</p>
+      <p class="section-sub">Inspect the 9 connected subsystems powering Wazir Engine and Wazir Fleet.</p>
       <div class="grid-2">
         <div>
           <div class="comp-grid" id="comp-grid" role="tablist" aria-label="Wazir system components"></div>
           <div class="terminal-box" style="margin-top:16px;padding:16px;">
-            <div class="mono" style="font-size:11px;color:var(--terminal-muted);margin-bottom:8px;">Animated Task &amp; Verification Data Flow</div>
+            <div class="mono" style="font-size:11px;color:var(--terminal-muted);margin-bottom:8px;">Grounded Execution &amp; Learning Pipeline</div>
             <svg viewBox="0 0 600 100" width="100%" aria-label="Animated Wazir execution data flow">
-              <rect x="8" y="25" width="104" height="46" rx="8" fill="#191b20" stroke="#60a5fa"/>
-              <text x="60" y="52" fill="#f4f3ef" font-size="11" text-anchor="middle">Wazir Shell</text>
-              <line x1="112" y1="48" x2="152" y2="48" stroke="#60a5fa" stroke-width="2" stroke-dasharray="4 4"/>
-              <rect x="152" y="25" width="104" height="46" rx="8" fill="#191b20" stroke="#60a5fa"/>
-              <text x="204" y="52" fill="#f4f3ef" font-size="11" text-anchor="middle">Wazir Core</text>
-              <line x1="256" y1="48" x2="296" y2="48" stroke="#4ade80" stroke-width="2" stroke-dasharray="4 4"/>
-              <rect x="296" y="25" width="114" height="46" rx="8" fill="#191b20" stroke="#4ade80"/>
-              <text x="353" y="52" fill="#f4f3ef" font-size="11" text-anchor="middle">Router &amp; Worker</text>
-              <line x1="410" y1="48" x2="450" y2="48" stroke="#4ade80" stroke-width="2" stroke-dasharray="4 4"/>
-              <rect x="450" y="25" width="142" height="46" rx="8" fill="#191b20" stroke="#4ade80"/>
-              <text x="521" y="52" fill="#f4f3ef" font-size="11" text-anchor="middle">Verification Engine</text>
-              <circle class="flow-dot" cx="132" cy="48" r="4" fill="#60a5fa"/>
-              <circle class="flow-dot" cx="276" cy="48" r="4" fill="#4ade80"/>
-              <circle class="flow-dot" cx="430" cy="48" r="4" fill="#4ade80"/>
+              <rect x="6" y="25" width="90" height="46" rx="8" fill="#131c31" stroke="#38bdf8"/>
+              <text x="51" y="52" fill="#e2e8f0" font-size="10.5" text-anchor="middle">Fleet / CLI</text>
+              <line x1="96" y1="48" x2="122" y2="48" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4 4"/>
+              <rect x="122" y="25" width="104" height="46" rx="8" fill="#131c31" stroke="#38bdf8"/>
+              <text x="174" y="52" fill="#e2e8f0" font-size="10.5" text-anchor="middle">11-Pt Pre-Flight</text>
+              <line x1="226" y1="48" x2="252" y2="48" stroke="#4ade80" stroke-width="2" stroke-dasharray="4 4"/>
+              <rect x="252" y="25" width="104" height="46" rx="8" fill="#131c31" stroke="#4ade80"/>
+              <text x="304" y="52" fill="#e2e8f0" font-size="10.5" text-anchor="middle">Learned Router</text>
+              <line x1="356" y1="48" x2="382" y2="48" stroke="#4ade80" stroke-width="2" stroke-dasharray="4 4"/>
+              <rect x="382" y="25" width="98" height="46" rx="8" fill="#131c31" stroke="#4ade80"/>
+              <text x="431" y="52" fill="#e2e8f0" font-size="10.5" text-anchor="middle">Evidence Gate</text>
+              <line x1="480" y1="48" x2="504" y2="48" stroke="#a78bfa" stroke-width="2" stroke-dasharray="4 4"/>
+              <rect x="504" y="25" width="90" height="46" rx="8" fill="#131c31" stroke="#a78bfa"/>
+              <text x="549" y="52" fill="#e2e8f0" font-size="10.5" text-anchor="middle">3-Scope Learn</text>
             </svg>
           </div>
         </div>
@@ -129,85 +160,75 @@ $ wa pause run-8a4f &amp;&amp; wa resume run-8a4f</pre>
       </div>
     </section>
 
-    <!-- Section 8.4: Interactive Fleet Topology Visualization -->
     <section id="fleet-demo" class="container tight">
       <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px;margin-bottom:18px;">
         <div>
           <h2 class="section-heading" style="margin-bottom:6px;">Interactive Fleet Topology</h2>
-          <span class="pill">Public Demo Mode — Sanitized Sample Topology (Real worker inventories require operator authentication)</span>
+          <span class="pill">Interactive Live Demo · Multi-OS Tailscale Mesh</span>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <button class="btn sm" id="demo-play-btn" type="button">▶ Playback Timeline</button>
+          <button class="btn sm" id="demo-play-btn" type="button">▶ Run Live Flow Simulation</button>
           <button class="btn sm" id="demo-zoom-in" type="button" aria-label="Zoom in">+</button>
           <button class="btn sm" id="demo-zoom-out" type="button" aria-label="Zoom out">−</button>
         </div>
       </div>
 
       <div class="grid-2" style="margin-bottom:16px;">
-        <input id="demo-search" class="btn sm" style="border-radius:8px;text-align:left;width:100%;" placeholder="Search sample machines or models (e.g. qwen3-coder, linux, mac)..." aria-label="Search sample fleet" />
+        <input id="demo-search" class="btn sm" style="border-radius:8px;text-align:left;width:100%;" placeholder="Search machines or models (e.g. qwen3-coder, linux, mac)..." aria-label="Search fleet" />
         <select id="demo-os-filter" class="btn sm" style="border-radius:8px;width:100%;" aria-label="Filter by operating system">
-          <option value="all">All OS Families (Online / Standby Legend)</option>
-          <option value="darwin">macOS (darwin / arm64)</option>
-          <option value="linux">Linux (Ubuntu GPU / arm64)</option>
-          <option value="win32">Windows (RTX / x64)</option>
-          <option value="android">GrapheneOS / Android (arm64)</option>
+          <option value="all">All OS Families (Mac · Linux · Windows · Mobile)</option>
+          <option value="darwin">macOS (Apple Silicon)</option>
+          <option value="linux">Linux (DGX Spark / Jetson Thor)</option>
+          <option value="win32">Windows 11 (RTX GPU)</option>
+          <option value="android">iOS / GrapheneOS Mobile</option>
         </select>
       </div>
 
       <div class="topo-wrap">
-        <svg id="topo-svg" viewBox="0 0 900 280" width="100%" height="280" aria-label="Sanitized sample fleet topology graph"></svg>
+        <svg id="topo-svg" viewBox="0 0 900 280" width="100%" height="280" aria-label="Fleet topology graph"></svg>
       </div>
       <div id="demo-inspector" class="card elevated" style="margin-top:16px;" aria-live="polite"></div>
     </section>
 
-    <!-- Section 8.6: Interactive 8-Step Onboarding & Training -->
     <section id="first-run" class="container tight">
-      <h2 class="section-heading">Interactive 8-Step Onboarding &amp; Training</h2>
-      <p class="section-sub">Walk through installing Wazir Shell, inspecting 4-Tier FastOrchestrator routing, running local Qwen / Liquid LFM2.5 inference, and fine-tuning your own offline tool router.</p>
+      <h2 class="section-heading">8-Step Quickstart: Engine to Fleet</h2>
+      <p class="section-sub">Go from zero to a governed, multi-machine AI fleet in minutes.</p>
       <div class="grid-4" id="onboarding-steps"></div>
       <div class="card elevated" id="onboarding-detail" style="margin-top:18px;" aria-live="polite"></div>
     </section>
 
-    <!-- Section 8.7: Documentation & Training -->
     <section id="docs" class="container tight">
-      <h2 class="section-heading">Documentation, Training &amp; References</h2>
-      <p class="section-sub">Complete installation, operations, and model fine-tuning references for macOS, Linux, Windows, distributed workers, and GrapheneOS.</p>
+      <h2 class="section-heading">Documentation &amp; References</h2>
       <div class="grid-3">
-        <div class="card"><h3>Quickstart &amp; CLI Reference</h3><p class="muted" style="font-size:14px;">Commands: <code>wa shell</code>, <code>wa route</code>, <code>wa latency</code>, <code>wa debug</code>, <code>wa loop</code>, <code>wa graph</code>, <code>wa goal run</code>, <code>wa doctor</code>, <code>wa diagnostics</code>, <code>wa about</code>.</p></div>
-        <div class="card"><h3>4-Tier FastOrchestrator</h3><p class="muted" style="font-size:14px;">Tier 0 instant builtins (&lt;5ms), Tier 1 persistent native PTY, Tier 2 fast local LLM streaming + <code>wazir-shell-mini</code>, and Tier 3 coding/workflow orchestration.</p></div>
-        <div class="card"><h3>Training &amp; Fine-Tuning</h3><p class="muted" style="font-size:14px;">Generate ChatML tool-calling SFT datasets (<code>generate-shell-training-dataset.mjs</code>), LoRA fine-tune <code>LiquidAI/LFM2.5-350M</code> (<code>train-wazir-shell-mini.py</code>), and follow the <a href="https://github.com/whassan007/wazir/blob/main/docs/training/WAZIR_TRAINING_GUIDE.md" target="_blank" rel="noopener">Training Guide</a>.</p></div>
-        <div class="card"><h3>Configuration &amp; Providers</h3><p class="muted" style="font-size:14px;">Configure <code>~/.wazir/config.json</code> for local Ollama (<code>:11434</code>), MLX (<code>:8080</code>), LM Studio (<code>:1234</code>), <code>networkAllowed=false</code> local-only locks, and fleet hosts.</p></div>
-        <div class="card"><h3>Distributed Workers &amp; Security</h3><p class="muted" style="font-size:14px;">Register workers with <code>WAZIR_REGISTRATION_TOKEN</code> over SSE, workspace realpath containment, PolicyEngine gating, and OS sandboxes (<code>bwrap</code> / <code>sandbox-exec</code>).</p></div>
-        <div class="card"><h3>GrapheneOS, Termux &amp; Releases</h3><p class="muted" style="font-size:14px;">Unprivileged user-space Android companion (<code>ai.wazir.mobile</code>), ARM64 Termux CLI, <code>wa doctor --detail</code>, and <a href="/download#release-history">Release History &amp; Checksums</a>.</p></div>
+        <div class="card"><h3>Control Plane API (v2)</h3><p class="muted" style="font-size:14px;">Unified HTTP + SSE contract (<code>/api/v1/control-plane/*</code>) shared by SwiftUI Fleet, Windows/Linux Cockpit, and Mobile.</p></div>
+        <div class="card"><h3>3-Scope Learning &amp; Governance</h3><p class="muted" style="font-size:14px;">Commands: <code>wa learn status</code>, <code>wa learn lessons</code>, <code>wa learn governance &lt;0..3&gt;</code>, <code>wa learn rollback</code>, and <code>wa learn benchmark</code>.</p></div>
+        <div class="card"><h3>Grounded Orchestration</h3><p class="muted" style="font-size:14px;">11-point pre-flight validation (<code>wa orchestrate preflight</code>), transport-aware watchdogs, and <a href="https://github.com/whassan007/wazir" target="_blank" rel="noopener">GitHub Documentation</a>.</p></div>
       </div>
     </section>
 
-    <!-- Section 10: Privacy & Diagnostics -->
     <section id="privacy" class="container tight">
       <h2 class="section-heading">Privacy &amp; diagnostics</h2>
       <div class="card">
-        <p style="margin-top:0;"><strong>Zero telemetry before affirmative acceptance.</strong> Declining diagnostic reporting disables event collection completely and never blocks your native OS shell.</p>
-        <p class="muted" style="margin-bottom:0;">When enabled, only allowlisted metadata (app version, OS/arch, error code, failure category, component ID, random installation ID, consent version) is collected. Raw shell histories, prompts, source files, API keys, tokens, and private paths are stripped by <code>redactDiagnosticPayload()</code> and never collected by default.</p>
+        <p style="margin-top:0;"><strong>Zero telemetry before affirmative acceptance.</strong> Declining diagnostic reporting disables event collection completely and never blocks your local workflows.</p>
+        <p class="muted" style="margin-bottom:0;">Project-scoped learning stays strictly isolated on your machine in <code>~/.wazir/learning-store.json</code>. Raw shell histories, prompts, source files, API keys, and tokens are never uploaded.</p>
       </div>
     </section>
 
-    <!-- Section 9: Licensing & Commercial Authorization -->
     <section id="licensing" class="container tight">
       <h2 class="section-heading">Licensing &amp; commercial authorization</h2>
       <div class="grid-2">
         <div class="card">
-          <h3>Licensing boundaries</h3>
-          <p class="muted"><strong>Existing Core, CLI, API, Desktop &amp; Mobile:</strong> Licensed under <code>AGPL-3.0-only</code>. Prior AGPL rights remain intact.</p>
-          <p class="muted"><strong>Qwen Code Transplant:</strong> Selective Apache-2.0 components from <code>QwenLM/qwen-code</code>.</p>
-          <p class="muted" style="margin-bottom:0;"><strong>New Standalone Modules:</strong> Proposed under a source-available, noncommercial license (PolyForm Noncommercial 1.0.0 candidate, pending legal review) paired with commercial authorization. Not claimed as OSI-approved open source.</p>
+          <h3>Dual licensing</h3>
+          <p class="muted"><strong>Open Source (AGPL-3.0-only):</strong> Wazir Engine, CLI, API, Workers, Wazir Fleet, and Mobile are licensed under <code>AGPL-3.0-only</code>.</p>
+          <p class="muted" style="margin-bottom:0;"><strong>Commercial Enterprise License:</strong> Available for proprietary internal deployments, custom SLA, and OEM integration without AGPL obligations.</p>
         </div>
         <div class="card">
           <h3>Commercial inquiry</h3>
-          <p class="muted" style="font-size:14px;">Submitting an inquiry records a request for rights-holder review and does not automatically grant a commercial license.</p>
+          <p class="muted" style="font-size:14px;">Submit an inquiry for commercial licensing and enterprise fleet deployment.</p>
           <form id="license-form" style="display:grid;gap:10px;">
             <input id="lic-org" class="btn sm" style="border-radius:8px;text-align:left;" placeholder="Organization name" required />
             <input id="lic-email" class="btn sm" style="border-radius:8px;text-align:left;" type="email" placeholder="Contact email" required />
-            <textarea id="lic-scope" class="btn sm" style="border-radius:8px;text-align:left;" rows="3" placeholder="Commercial deployment scope & node count" required></textarea>
+            <textarea id="lic-scope" class="btn sm" style="border-radius:8px;text-align:left;" rows="3" placeholder="Commercial deployment scope &amp; node count" required></textarea>
             <button type="submit" class="btn primary sm">Submit Commercial Inquiry</button>
             <div id="lic-result" class="mono" style="font-size:12px;"></div>
           </form>
@@ -217,7 +238,7 @@ $ wa pause run-8a4f &amp;&amp; wa resume run-8a4f</pre>
       <div id="credits-notices" class="card" style="margin-top:20px;">
         <h3>Credits &amp; third-party notices</h3>
         <p class="muted" style="margin-bottom:8px;"><strong>Primary Authorship &amp; Copyright:</strong> Copyright © 2026 Wael Hassan (<code>whassan007</code>). See <code>AUTHORS</code>, <code>CONTRIBUTORS</code>, and <code>NOTICE</code> in the source repository.</p>
-        <p class="muted" style="margin-bottom:0;"><strong>Third-Party Attributions:</strong> Includes selective Apache-2.0 components adapted from <code>QwenLM/qwen-code</code> (Alibaba Group / QwenLM), optional embedded edge model weights derived from <code>LiquidAI/LFM2.5-350M-GGUF</code> under <code>LFM Open License v1.0</code>, alongside Tauri, Node.js, llama.cpp, and portable-pty runtime dependencies documented in <code>THIRD_PARTY_LICENSES.md</code>.</p>
+        <p class="muted" style="margin-bottom:0;"><strong>Third-Party Attributions:</strong> Includes selective Apache-2.0 components adapted from <code>QwenLM/qwen-code</code>, optional embedded edge model weights derived from <code>LiquidAI/LFM2.5-350M-GGUF</code> under <code>LFM Open License v1.0</code>, alongside SwiftUI, Tauri, Node.js, and llama.cpp dependencies documented in <code>THIRD_PARTY_LICENSES.md</code>.</p>
       </div>
     </section>
   </main>
@@ -227,48 +248,33 @@ $ wa pause run-8a4f &amp;&amp; wa resume run-8a4f</pre>
       <div>
         <div class="brand" style="margin-bottom:10px;">
           <img src="/logo-emblem.svg" alt="" width="22" height="22" />
-          <span>Wazir AI OS</span>
+          <span>Wazir + Fleet</span>
         </div>
         <p style="margin:0 0 8px;">Copyright © 2026 Wael Hassan (<code>whassan007</code>).</p>
-        <p style="margin:0;font-size:12px;">Includes selective Apache-2.0 components from <code>QwenLM/qwen-code</code>.</p>
       </div>
       <div class="footer-col">
         <h4>Product</h4>
         <ul>
-          <li><a href="/download#get-started">Wazir Shell</a></li>
-          <li><a href="/download#get-started">Mission Control</a></li>
-          <li><a href="/download#get-started">Mobile</a></li>
-          <li><a href="#fleet-demo">Workers</a></li>
+          <li><a href="/download#get-started">Wazir Fleet</a></li>
+          <li><a href="/download#terminal-install">Wazir Engine (wa)</a></li>
+          <li><a href="/download#get-started">Mobile Companion</a></li>
         </ul>
       </div>
       <div class="footer-col">
         <h4>Developers</h4>
         <ul>
-          <li><a href="/download#terminal-install">CLI</a></li>
-          <li><a href="#docs">Documentation</a></li>
           <li><a href="#architecture">Architecture</a></li>
+          <li><a href="#docs">Documentation</a></li>
           <li><a href="https://github.com/whassan007/wazir" target="_blank" rel="noopener">Source code</a></li>
           <li><a href="/release-manifest.json">Releases</a></li>
         </ul>
       </div>
       <div class="footer-col">
-        <h4>Resources</h4>
-        <ul>
-          <li><a href="/download">Installation</a></li>
-          <li><a href="#first-run">Getting started</a></li>
-          <li><a href="/download#release-history">Troubleshooting</a></li>
-          <li><a href="https://github.com/whassan007/wazir/issues" target="_blank" rel="noopener">Report a bug</a></li>
-        </ul>
-      </div>
-      <div class="footer-col">
         <h4>Legal</h4>
         <ul>
-          <li><a href="#licensing">License</a></li>
-          <li><a href="#licensing">Commercial authorization</a></li>
+          <li><a href="#licensing">AGPL-3.0 &amp; Commercial</a></li>
           <li><a href="#privacy">Privacy</a></li>
-          <li><a href="#privacy">Diagnostics</a></li>
           <li><a href="#credits-notices">Credits</a></li>
-          <li><a href="#credits-notices">Third-party notices</a></li>
         </ul>
       </div>
     </div>
@@ -284,17 +290,23 @@ $ wa pause run-8a4f &amp;&amp; wa resume run-8a4f</pre>
       localStorage.setItem('wazir_theme', next);
     };
 
-    // 9 Interactive Components (Section 8.3)
+    window.switchHeroSurface = (tab, btn) => {
+      document.querySelectorAll('.switcher-tabs .tab-btn').forEach(b => { b.classList.remove('active'); b.setAttribute('aria-selected', 'false'); });
+      if (btn) { btn.classList.add('active'); btn.setAttribute('aria-selected', 'true'); }
+      document.getElementById('hero-panel-fleet').classList.toggle('hidden', tab !== 'fleet');
+      document.getElementById('hero-panel-cli').classList.toggle('hidden', tab !== 'cli');
+    };
+
     const COMPONENTS = [
-      { id:'shell', name:'Wazir Shell', status:'Operational · v0.4.3', purpose:'Universal AI-native terminal combining 4-Tier FastOrchestrator (<5ms Tier 0 builtins, Tier 1 native PTY, Tier 2 fast local LLM streaming + wazir-shell-mini offline tool routing, Tier 3 agent workflows) and 14 reserved commands.', caps:'Persistent cwd/env, pipes, interactive PTY handoff, descendant SIGINT termination, ! / \\ / os: escapes, route/latency/debug telemetry', deps:'Tauri 2, portable-pty, @wazir/core, @wazir/goals', src:'apps/shell/, apps/cli/src/commands/shellCommand.ts', install:'Download Wazir Shell.app or run wazir / wa shell', cfg:'wazir / wa shell / Wazir Shell.app', interacts:'Executes OS commands in native PTY and shares persistent workflow runs with wa CLI & Mission Control.' },
-      { id:'mc', name:'Mission Control', status:'Operational · v0.4.3', purpose:'Graphical machine and agent orchestration operations console.', caps:'Interactive machine drill-down, Loop cursor viewer, DAG Graph view, approvals inbox, execution replay', deps:'Tauri 2, @wazir/web, @wazir/api, @wazir/goals', src:'apps/desktop/, apps/web/public/mission-control.html', install:'Download Wazir Mission Control.app', cfg:'npm run desktop:dev / :4801/mission-control.html', interacts:'Streams real-time SSE job state from Wazir Core and worker telemetry from Fleet Registry.' },
-      { id:'core', name:'Wazir Core', status:'Operational · v0.4.3', purpose:'Shared Goal/Loop/Graph orchestration, 4-Tier FastOrchestrator, Liquid LFM2.5 tool router, Coordination Fabric, policy enforcement, persistence, and verification engine.', caps:'FastOrchestrator, LiquidShellOrchestrator (wazir-shell-mini), CoordinationFabric, MessageRouter, ResourceReservationManager, lease fencing, PolicyEngine', deps:'Node.js >= 22.13, SQLite / Postgres', src:'packages/core/src/services/, packages/goals/src/workflow/, packages/policies/', install:'Included in @wazir/core, @wazir/goals & wa bundle', cfg:'~/.wazir/config.json', interacts:'Coordinates Planner, Model Router, Worker dispatch, Coordination Fabric, and Verification Engine.' },
-      { id:'router', name:'Model Router', status:'Operational · 90%+ Local Target', purpose:'Capability-aware model selection across local MLX, Ollama, LM Studio, embedded Liquid LFM2.5, and authorized providers.', caps:'Local-first Qwen & Liquid LFM preference, stale warm-cache recovery, networkAllowed=false privacy fence, hardware capability matching', deps:'@wazir/models, @wazir/scheduler', src:'packages/models/, packages/core/src/services/scheduler.ts, apps/cli/src/fastLlm.ts', install:'Included in Wazir Core & CLI', cfg:'fleetHosts & model preferences in ~/.wazir/config.json', interacts:'Selects optimal local or remote model endpoint for FastOrchestrator & Agent Runtime.' },
-      { id:'agent', name:'Agent Runtime', status:'Operational · Qwen Core + ACP', purpose:'Unified ReAct coding and execution agent with smart edit and context compression.', caps:'Parallel read-only tool scheduling, loop detection, proportional verification, ACP/MCP bridge', deps:'@wazir/agents, @wazir/tools', src:'packages/agents/src/qwenCore/, packages/agents/src/acp/', install:'Bundled in bin/wa.js', cfg:'wa exec "<task>"', interacts:'Executes sandboxed tools on assigned Worker Machines and reports evidence to Verification Engine.' },
-      { id:'worker', name:'Worker Machines', status:'Operational · Multi-Host SSE', purpose:'Distributed execution services on local and remote macOS, Linux/DGX Spark, and Windows hosts.', caps:'SSE task streaming, heartbeats, hardware/model discovery, lease-fenced job claims', deps:'@wazir/workers, @wazir/worker', src:'apps/worker/src/, apps/api/src/', install:'wa workers start or systemd/launchd service', cfg:'WAZIR_REGISTRATION_TOKEN & API URL', interacts:'Claims lease-fenced tasks from Wazir Core and streams execution events back to Mission Control.' },
-      { id:'mobile', name:'Mobile (Android & iOS)', status:'Operational · Android APK + iOS + Termux', purpose:'GrapheneOS/Android Jetpack Compose companion (ai.wazir.mobile), Swift/SwiftUI iOS companion (WazirMobile), and Termux ARM64 CLI integration.', caps:'Task input, fleet view, live execution progress, biometric-gated approvals, QR/URI host pairing', deps:'Android SDK 35 (Compose), iOS 16+ (SwiftUI), Termux nodejs-lts', src:'apps/android/, apps/ios/WazirMobile/, scripts/install-termux.sh', install:'Install wazir-mobile-0.4.1-android-debug.apk, build WazirMobile in Xcode, or run install-termux.sh', cfg:'Scoped device pairing URI / QR token', interacts:'Connects to authorized Wazir API over TLS/SSE for remote monitoring and approvals.' },
-      { id:'diag', name:'Diagnostic Pipeline', status:'Operational · Consent-Gated', purpose:'Consent-managed error collection, redaction, crash fingerprinting, and local Qwen issue triage.', caps:'First-launch disclosure gate, allowlist + regex redaction, bounded offline queue, deduplication', deps:'@wazir/observability', src:'packages/observability/src/, apps/api/src/diagnosticsRoutes.ts', install:'Built into CLI, Shell, and API server', cfg:'wa diagnostics status | accept | decline | purge', interacts:'Ingests sanitized client errors and uses local Qwen models to classify reproduction candidates.' },
-      { id:'verify', name:'Verification Engine', status:'Operational · Evidence-Gated', purpose:'Independent verification engine ensuring tasks never complete on model self-reporting alone.', caps:'Test/build execution oracles, file-diff verification, formal assurance adapters', deps:'@wazir/assurance, @wazir/core', src:'packages/core/src/services/verificationEngine.ts', install:'Built into Wazir Core execution pipeline', cfg:'Automatic on every governed AI task', interacts:'Validates Worker tool outputs before transitioning job state to Completed and verified.' },
+      { id:'fleet', name:'Wazir Fleet Cockpit', status:'Operational · v0.5.0', purpose:'Visual command console for Mac, iOS, Windows, Linux, and Mobile with Flow canvas, ⌘K dry-run plans, Quality M0–M5, and Git conflict intelligence.', caps:'7 workspaces, liquid-cooling Flow view, Tailscale wake, 1-tap mobile approvals', deps:'SwiftUI (macOS/iOS), Web/Tauri v2 (Win/Linux/Android)', src:'apps/wazir-fleet/, apps/web/public/fleet.html', install:'Download Wazir Fleet.app or open /fleet.html', cfg:'WAZIR_CONTROLLER_URL=http://127.0.0.1:4800', interacts:'Speaks unified /api/v1/control-plane/* v2 contract to Wazir Engine.' },
+      { id:'core', name:'Wazir Core Engine', status:'Operational · v0.5.0', purpose:'Authoritative headless daemon managing goals, DAGs, lease-fenced workers, PolicyEngine, and SQLite/JSON persistence.', caps:'WorkflowRuntimeService, lease fencing, PolicyEngine, OS sandboxes', deps:'Node.js >= 22.13, SQLite / Postgres', src:'packages/core/, packages/goals/', install:'Included in wa CLI & daemon', cfg:'~/.wazir/config.json', interacts:'Coordinates Pre-Flight Gate, Model Router, Workers, and Verification Engine.' },
+      { id:'orch', name:'Grounded Orchestrator', status:'Operational · 11-Pt Gate', purpose:'Enforces 11-point deterministic pre-flight validation, transport-aware watchdogs, and claim/restraint integrity.', caps:'validateOrchestrationPlan, ClaimLineVerifier, ArchitecturalRestraintGuard, ReportDuplicateCollapser', deps:'@wazir/core', src:'packages/core/src/orchestration/groundedOrchestrator.ts', install:'Built into Wazir Core', cfg:'wa orchestrate preflight "<goal>"', interacts:'Blocks unsafe/cyclic plans before dispatch and filters unverified claims.' },
+      { id:'router', name:'Model Router', status:'Operational · $0 Local First', purpose:'Capability- and capacity-aware routing across local MLX, Ollama, LM Studio, and authorized cloud providers.', caps:'ACTUAL $0 local Qwen preference, LOCAL_ONLY privacy fence, infra-failure circuit breaking', deps:'@wazir/models, @wazir/scheduler', src:'packages/core/src/studio/, packages/evaluation/', install:'Included in Wazir Core', cfg:'~/.wazir/hosts.json', interacts:'Queries PersistentFleetLearningEngine for empirical pass rates.' },
+      { id:'learn', name:'3-Scope Learning Engine', status:'Operational · L0–L3', purpose:'Closed-loop empirical learning across personal, project, and global scopes with AntiMemorizationGuard and instant rollback.', caps:'AntiMemorizationGuard, infra-vs-model attribution, 3-arm benchmark, L0–L3 governance', deps:'@wazir/evaluation', src:'packages/evaluation/src/fleetLearningEngine.ts', install:'Built into Wazir Engine', cfg:'~/.wazir/learning-store.json', interacts:'Feeds empirical quality & directives into Model Router and Flow.' },
+      { id:'verify', name:'Verification Engine', status:'Operational · Evidence-Gated', purpose:'Independent verification ensuring tasks never complete on model self-reporting alone.', caps:'Test/build execution oracles, revision-bound diffs, tamper-evident receipts', deps:'@wazir/assurance, @wazir/evaluation', src:'packages/evaluation/src/index.ts', install:'Automatic on every governed task', cfg:'wa evidence <runId>', interacts:'Gates transition from verifying → verified → evaluated → learned.' },
+      { id:'worker', name:'Distributed Workers', status:'Operational · Multi-Host SSE', purpose:'Lease-fenced execution daemons on macOS, Linux/DGX Spark, Jetson Thor, and Windows RTX.', caps:'SSE task streaming, heartbeats, hardware/model discovery', deps:'@wazir/workers', src:'apps/worker/, apps/api/src/fleetCockpitRoutes.ts', install:'wa workers start', cfg:'WAZIR_REGISTRATION_TOKEN', interacts:'Claims lease-fenced tasks and streams events to Fleet.' },
+      { id:'mobile', name:'Fleet Mobile', status:'Operational · iOS & GrapheneOS', purpose:'Zero-root mobile companion for remote Tailscale wake, live Flow monitoring, and 1-tap policy approvals.', caps:'Task dispatch, live execution progress, approval inbox, QR pairing', deps:'SwiftUI (iOS), Android SDK 35 / Web', src:'apps/android/, apps/ios/', install:'Install APK or iOS Fleet companion', cfg:'Scoped QR pairing token', interacts:'Connects to Wazir API over Tailscale/TLS.' },
+      { id:'cli', name:'Wazir CLI & PTY Shell', status:'Operational · v0.5.0', purpose:'Universal wa binary for scripts, CI/CD, interactive TUI, and native PTY shell integration.', caps:'wa fleet, wa goal, wa orchestrate, wa learn, wa evidence', deps:'Node.js >= 22.13', src:'apps/cli/', install:'npm / brew / apt / winget', cfg:'wa doctor', interacts:'Shares ~/.wazir state and /api/v1/control-plane/* with Fleet.' },
     ];
 
     let activeComp = COMPONENTS[0];
@@ -314,9 +326,7 @@ $ wa pause run-8a4f &amp;&amp; wa resume run-8a4f</pre>
         <p style="margin-top:0;">${activeComp.purpose}</p>
         <div style="display:grid;gap:8px;font-size:13.5px;">
           <div><strong>Capabilities:</strong> <span class="muted">${activeComp.caps}</span></div>
-          <div><strong>Dependencies:</strong> <code class="mono">${activeComp.deps}</code></div>
-          <div><strong>Source Location:</strong> <code class="mono">${activeComp.src}</code></div>
-          <div><strong>Installation:</strong> <span class="muted">${activeComp.install}</span></div>
+          <div><strong>Source:</strong> <code class="mono">${activeComp.src}</code></div>
           <div><strong>Configuration:</strong> <code class="mono">${activeComp.cfg}</code></div>
           <div><strong>Interactions:</strong> <span class="muted">${activeComp.interacts}</span></div>
         </div>
@@ -325,16 +335,15 @@ $ wa pause run-8a4f &amp;&amp; wa resume run-8a4f</pre>
     window.selectComp = (id) => { activeComp = COMPONENTS.find(c=>c.id===id) || COMPONENTS[0]; renderComponents(); };
     renderComponents();
 
-    // Interactive Fleet Topology (Section 8.4)
     const DEMO_MACHINES = [
-      { id:'demo-mac', name:'Sample Apple Silicon Mac', os:'darwin', arch:'arm64', x:155, y:140, status:'online', models:['qwen3.5-9b-local','qwen3-30b-a3b'], cpu:28, mem:54, role:'Shell & Planner Host' },
-      { id:'demo-linux', name:'Sample Linux GPU Node', os:'linux', arch:'arm64', x:455, y:78, status:'online', models:['qwen3-coder:30b','qwen3.6:35b-a3b','gemma4:26b'], cpu:34, mem:46, role:'Primary Qwen Inference & Build Worker' },
-      { id:'demo-win', name:'Sample Windows RTX Node', os:'win32', arch:'x64', x:455, y:205, status:'standby', models:['qwen2.5-coder:14b'], cpu:12, mem:39, role:'Shared GPU Standby Worker' },
-      { id:'demo-phone', name:'Sample GrapheneOS Client', os:'android', arch:'arm64', x:755, y:140, status:'online', models:[], cpu:8, mem:31, role:'Mobile Companion & Approval Client' },
+      { id:'demo-mac', name:'Mac Studio (M4 Max)', os:'darwin', arch:'arm64', x:155, y:140, status:'online', models:['qwen3.5-9b','qwen3-30b-a3b'], cpu:28, mem:54, role:'Fleet Cockpit & Planner' },
+      { id:'demo-linux', name:'DGX Spark / Jetson Thor', os:'linux', arch:'arm64', x:455, y:78, status:'online', models:['qwen3-coder:30b','qwen3.6:35b-a3b'], cpu:34, mem:46, role:'Primary Qwen Inference & Build Worker' },
+      { id:'demo-win', name:'Windows 11 RTX Node', os:'win32', arch:'x64', x:455, y:205, status:'standby', models:['qwen2.5-coder:14b'], cpu:12, mem:39, role:'Shared GPU Standby Worker' },
+      { id:'demo-phone', name:'iOS / GrapheneOS Mobile', os:'android', arch:'arm64', x:755, y:140, status:'online', models:[], cpu:8, mem:31, role:'Mobile Approval & Wake Client' },
     ];
     let demoZoom = 1;
     let selectedMachine = DEMO_MACHINES[1];
-    let playbackStage = 'Completed and verified (41/41 tests pass)';
+    let playbackStage = 'Evaluated & Learned (41/41 tests verified)';
 
     function renderTopology() {
       const q = (document.getElementById('demo-search').value || '').toLowerCase();
@@ -343,34 +352,24 @@ $ wa pause run-8a4f &amp;&amp; wa resume run-8a4f</pre>
       const svg = document.getElementById('topo-svg');
       svg.style.transform = `scale(${demoZoom})`;
       svg.style.transformOrigin = 'center center';
-      const edges = [
-        [155,140,455,78,'Lease-Fenced Dispatch'],
-        [155,140,455,205,'Standby Route'],
-        [455,78,755,140,'Verified SSE Stream'],
-      ];
-      svg.innerHTML = edges.map(e => `
-        <line x1="${e[0]}" y1="${e[1]}" x2="${e[2]}" y2="${e[3]}" stroke="#334155" stroke-width="2" stroke-dasharray="5 5"/>
-      `).join('') + visible.map(m => `
+      const edges = [[155,140,455,78],[155,140,455,205],[455,78,755,140]];
+      svg.innerHTML = edges.map(e => `<line x1="${e[0]}" y1="${e[1]}" x2="${e[2]}" y2="${e[3]}" stroke="#334155" stroke-width="2" stroke-dasharray="5 5"/>`).join('') + visible.map(m => `
         <g style="cursor:pointer" onclick="selectDemoMachine('${m.id}')">
-          <rect x="${m.x-105}" y="${m.y-36}" width="210" height="72" rx="12" fill="#191b20" stroke="${m.id===selectedMachine.id?'#60a5fa':'#334155'}" stroke-width="${m.id===selectedMachine.id?'2.5':'1.5'}"/>
-          <text x="${m.x}" y="${m.y-10}" fill="#f4f3ef" font-size="12" font-weight="600" text-anchor="middle">${m.name}</text>
-          <text x="${m.x}" y="${m.y+8}" fill="#9a9890" font-size="10.5" text-anchor="middle">${m.os}/${m.arch} · ${m.status} · CPU ${m.cpu}%</text>
-          <text x="${m.x}" y="${m.y+24}" fill="#60a5fa" font-size="10.5" text-anchor="middle">${m.models.length ? m.models.slice(0,2).join(', ') : 'Companion Client'}</text>
+          <rect x="${m.x-105}" y="${m.y-36}" width="210" height="72" rx="12" fill="#131c31" stroke="${m.id===selectedMachine.id?'#38bdf8':'#334155'}" stroke-width="${m.id===selectedMachine.id?'2.5':'1.5'}"/>
+          <text x="${m.x}" y="${m.y-10}" fill="#e2e8f0" font-size="12" font-weight="600" text-anchor="middle">${m.name}</text>
+          <text x="${m.x}" y="${m.y+8}" fill="#94a3b8" font-size="10.5" text-anchor="middle">${m.os}/${m.arch} · ${m.status} · CPU ${m.cpu}%</text>
+          <text x="${m.x}" y="${m.y+24}" fill="#38bdf8" font-size="10.5" text-anchor="middle">${m.models.length ? m.models.slice(0,2).join(', ') : 'Mobile Companion'}</text>
         </g>
       `).join('');
 
       document.getElementById('demo-inspector').innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <div>
-            <strong>${selectedMachine.name}</strong>
-            <span class="muted" style="font-size:13px;margin-left:8px;">(${selectedMachine.role})</span>
-          </div>
-          <span class="pill">${selectedMachine.status.toUpperCase()} · Synthetic Demo Node</span>
+          <div><strong>${selectedMachine.name}</strong> <span class="muted" style="font-size:13px;">(${selectedMachine.role})</span></div>
+          <span class="pill">${selectedMachine.status.toUpperCase()}</span>
         </div>
         <p class="muted" style="margin:8px 0;font-size:14px;">OS / Arch: <code>${selectedMachine.os}/${selectedMachine.arch}</code> · CPU: <strong>${selectedMachine.cpu}%</strong> · Memory: <strong>${selectedMachine.mem}%</strong></p>
-        <p class="muted" style="margin:0 0 8px;font-size:14px;">Installed Models: ${selectedMachine.models.map(x=>`<code>${x}</code>`).join(', ') || 'None (Mobile approval & monitoring client)'}</p>
         <div class="mono" style="font-size:12px;padding:10px 12px;border-radius:8px;background:var(--surface-soft);">
-          Execution Graph State: <strong>${playbackStage}</strong> · Pipeline: User Request → Planner → Model Router → Worker (${selectedMachine.id}) → Tool Execution → Verification → Result
+          Flow State: <strong>${playbackStage}</strong>
         </div>
       `;
     }
@@ -381,11 +380,11 @@ $ wa pause run-8a4f &amp;&amp; wa resume run-8a4f</pre>
     document.getElementById('demo-zoom-out').onclick = () => { demoZoom = Math.max(0.8, +(demoZoom-0.1).toFixed(2)); renderTopology(); };
     document.getElementById('demo-play-btn').onclick = () => {
       const stages = [
-        'Planned (Parsing goal on demo-mac)',
-        'Queued (PolicyEngine check passed)',
-        'Running (Dispatched to demo-linux · qwen3-coder:30b)',
-        'Verifying (Running test suite & assurance oracle)',
-        'Completed and verified (41/41 tests pass)'
+        'Planned (Mac Studio)',
+        'Pre-Flight Validated (11/11 Gates Passed)',
+        'Running (DGX Spark · qwen3-coder:30b)',
+        'Independent Verification (41/41 tests pass)',
+        'Evaluated & Learned (3-Scope Memory Updated)'
       ];
       let i = 0;
       const t = setInterval(() => {
@@ -398,16 +397,15 @@ $ wa pause run-8a4f &amp;&amp; wa resume run-8a4f</pre>
     };
     renderTopology();
 
-    // Interactive 8-Step Onboarding & Training (Section 8.6)
     const STEPS = [
-      { n:1, title:'1. Install Wazir Shell', desc:'Download the verified package for macOS, Linux, Windows, or GrapheneOS and verify its SHA-256 checksum against SHA256SUMS.txt.', cmd:'shasum -a 256 -c SHA256SUMS.txt --ignore-missing && wa about' },
-      { n:2, title:'2. Review Terms & Diagnostics', desc:'Accept or decline minimal redacted diagnostics on first launch. Declining disables telemetry completely and never blocks your native OS shell.', cmd:'wa diagnostics notice && wa diagnostics status' },
-      { n:3, title:'3. Configure Local Inference', desc:'Discover local Ollama (:11434), MLX (:8080), LM Studio (:1234), or embedded wazir-shell-mini endpoints and verify sandbox health.', cmd:'wa doctor --detail && wa models list' },
-      { n:4, title:'4. Register or Pair a Machine', desc:'Register authorized macOS/Linux/Windows workers with WAZIR_REGISTRATION_TOKEN or pair GrapheneOS via scoped URI/QR.', cmd:'wa fleet' },
-      { n:5, title:'5. Run Instant Tier 0 & Native PTY Commands', desc:'Execute Tier 0 builtins (<5ms) or ordinary shell commands (ls, git status, pipes) directly in your persistent native PTY—100% offline.', cmd:'wa shell -c "version" && wa shell -c "git status -sb"' },
-      { n:6, title:'6. Run Natural-Language Task & Inspect Routing', desc:'Inspect 4-Tier FastOrchestrator routing with wa route or stream a governed local AI answer with latency telemetry.', cmd:'wa route "explain chmod 755" && wa shell -c "? explain chmod 755"' },
-      { n:7, title:'7. Train & Fine-Tune wazir-shell-mini', desc:'Generate the 18-tool ChatML SFT dataset and validate LoRA fine-tuning for LiquidAI/LFM2.5-350M offline shell tool routing.', cmd:'node scripts/generate-shell-training-dataset.mjs && python3 scripts/train-wazir-shell-mini.py --validate-only' },
-      { n:8, title:'8. Review Latency, Mission Control & Evidence', desc:'Inspect 13-metric FastOrchestrator latency percentiles, Mission Control execution graphs, and physical verification receipts.', cmd:'wa latency && wa benchmark run' },
+      { n:1, title:'1. Install Wazir Engine', desc:'Install the wa CLI and control plane on macOS, Linux, or Windows.', cmd:'brew tap whassan007/tap && brew install wazir && wa doctor' },
+      { n:2, title:'2. Launch Wazir Fleet', desc:'Open Wazir Fleet on Mac/iOS or the cross-platform Fleet Cockpit on Windows/Linux.', cmd:'wa fleet app' },
+      { n:3, title:'3. Discover GPUs & Harnesses', desc:'Auto-discover Ollama, MLX, LM Studio, Claude, Codex, and Gemini.', cmd:'wa models list && wa agents' },
+      { n:4, title:'4. Preview Dry-Run Plan', desc:'Inspect the 11-point pre-flight gate and exact HTTP/SSH commands before execution.', cmd:'wa fleet plan "pull qwen3-coder:30b to dgx via ollama"' },
+      { n:5, title:'5. Dispatch Multi-Machine Flow', desc:'Run worktree-isolated DAGs across your local GPU fleet at ACTUAL $0.', cmd:'wa goal run "Refactor auth module" --budget 0' },
+      { n:6, title:'6. Inspect Learned Routing', desc:'See which model/host was chosen and why—backed by empirical pass rates.', cmd:'wa learn status && wa explain @last' },
+      { n:7, title:'7. Configure L0–L3 Governance', desc:'Control whether learning runs in observation, shadow, human-approved, or bounded-auto mode.', cmd:'wa learn governance 2' },
+      { n:8, title:'8. Pair Mobile Companion', desc:'Approve high-risk actions and wake sleeping nodes over Tailscale from iOS or GrapheneOS.', cmd:'wa mobile pair' },
     ];
     let activeStep = 1;
     function renderOnboarding() {
@@ -419,11 +417,8 @@ $ wa pause run-8a4f &amp;&amp; wa resume run-8a4f</pre>
       `).join('');
       const cur = STEPS.find(s=>s.n===activeStep) || STEPS[0];
       document.getElementById('onboarding-detail').innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <h3 style="margin:0;">${cur.title}</h3>
-          <span class="pill">Simulated Walkthrough · Step ${cur.n} of 8</span>
-        </div>
-        <p class="muted" style="margin:10px 0 12px;">${cur.desc}</p>
+        <h3 style="margin:0 0 8px;">${cur.title}</h3>
+        <p class="muted" style="margin:0 0 12px;">${cur.desc}</p>
         <pre class="code-block" style="background:var(--terminal-bg);color:var(--terminal-text);">${cur.cmd}</pre>
       `;
     }

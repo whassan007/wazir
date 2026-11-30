@@ -47,6 +47,7 @@ import { registerCheckpointTransportRoutes } from './checkpointTransportRoutes.j
 import { registerProtocolRoutes } from './protocolRoutes.js';
 import { registerDiagnosticsIngestionRoute, registerDiagnosticsAdminRoutes } from './diagnosticsRoutes.js';
 import { registerPublicRoutes } from './publicRoutes.js';
+import { registerFleetCockpitRoutes } from './fleetCockpitRoutes.js';
 import { wazirVersion } from './version.js';
 import {
   createGoalStudioServices,
@@ -1155,6 +1156,7 @@ export function createApp(state: ApiState) {
   // routes it needs, gated individually by `requireOperatorOrDevice`/
   // `requireViewerOperatorOrDevice` in mobile.ts.
   app.use('/api/v1', auth.requireViewerOrOperator);
+  registerFleetCockpitRoutes(app, { auth, wazirHome: process.env.WAZIR_HOME ?? `${os.homedir()}/.wazir` });
   app.use('/executions', auth.requireOperator);
   registerDiagnosticsAdminRoutes(app);
 

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wazir Fleet Cockpit — Cross-Platform Control Plane</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --surface: #131c31;
+      --surface-2: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --learn: #a78bfa;
+      --border: rgba(226, 232, 240, 0.12);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; background: var(--bg); color: var(--text); }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 20px; border-bottom: 1px solid var(--border); }
+    .tab { background: var(--surface); color: var(--muted); border: 1px solid var(--border); padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 500; }
+    .tab.active { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+    main { padding: 20px; max-width: 1200px; margin: 0 auto; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .pill { display: inline-block; font-size: 11px; padding: 3px 8px; border-radius: 999px; background: var(--surface-2); color: var(--accent); }
+    .btn { background: var(--accent); color: #0b1220; border: 0; border-radius: 8px; padding: 8px 14px; font-weight: 600; cursor: pointer; }
+    .btn.secondary { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+    input, select { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
+    .hidden { display: none; }
+    pre { background: #070b14; padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><strong>Wazir Fleet Cockpit</strong> <span class="pill">Wire v2 · Windows / Linux / Mobile</span></div>
+    <div id="conn-status" class="pill">Connecting…</div>
+  </header>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="overview">1. Overview &amp; Hosts</button>
+    <button class="tab" data-tab="flow">2. Flow Canvas</button>
+    <button class="tab" data-tab="quality">3. Quality &amp; Integrity</button>
+    <button class="tab" data-tab="learning">4. 3-Scope Learning</button>
+    <button class="tab" data-tab="plan">5. ⌘K Plan &amp; Approvals</button>
+  </nav>
+  <main>
+    <section id="tab-overview" class="panel">
+      <div id="hosts-grid" class="grid"></div>
+    </section>
+    <section id="tab-flow" class="panel hidden">
+      <div class="card">
+        <h3>8-Stage Grounded Orchestration Flow</h3>
+        <p style="color:var(--muted)">Planner → 11-Pt Pre-Flight → Workers → Critic → Evidence Gate → Evaluated → Learned</p>
+        <div id="flow-stages" class="grid"></div>
+      </div>
+    </section>
+    <section id="tab-quality" class="panel hidden">
+      <div class="card">
+        <h3>Grounded Integrity &amp; M0–M5 Quality Gates</h3>
+        <p style="color:var(--muted)">ClaimLineVerifier · ArchitecturalRestraintGuard · ReportDuplicateCollapser · FinalReportEvidenceFilter</p>
+        <pre id="quality-out">Ready. Run `wa orchestrate preflight` or submit a plan in ⌘K Plan.</pre>
+      </div>
+    </section>
+    <section id="tab-learning" class="panel hidden">
+      <div class="card">
+        <h3>3-Scope Learning &amp; L0–L3 Governance</h3>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+          <select id="gov-select">
+            <option value="0">Level 0 · Observation Only</option>
+            <option value="1">Level 1 · Shadow Validation</option>
+            <option value="2" selected>Level 2 · Human Approved</option>
+            <option value="3">Level 3 · Bounded Auto (Δ ≤ 0.15)</option>
+          </select>
+          <button class="btn" id="run-bench-btn" type="button">Run 3-Arm Benchmark</button>
+          <button class="btn secondary" id="rollback-btn" type="button">Rollback Policy</button>
+        </div>
+        <pre id="learning-out">Loading learning state…</pre>
+      </div>
+    </section>
+    <section id="tab-plan" class="panel hidden">
+      <div class="card">
+        <h3>⌘K Dry-Run Plan Sheet</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          <input id="plan-input" style="flex:1;min-width:240px;" placeholder="e.g. pull qwen3-coder:30b to dgx via ollama --dry-run" />
+          <button class="btn" id="plan-btn" type="button">Preview 11-Point Plan</button>
+        </div>
+        <pre id="plan-out">Plans default to dry-run. No host mutation occurs without explicit --live approval.</pre>
+      </div>
+    </section>
+  </main>
+  <script>
+    document.querySelectorAll('.tab').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach(p => p.classList.add('hidden'));
+        btn.classList.add('active');
+        document.getElementById('tab-' + btn.dataset.tab).classList.remove('hidden');
+      };
+    });
+
+    async function loadSnapshot() {
+      const statusEl = document.getElementById('conn-status');
+      try {
+        const res = await fetch('/api/v1/public/control-plane-demo');
+        const data = await res.json();
+        statusEl.textContent = 'Connected · Wire v' + (data.wireVersion || 2);
+        const hosts = data.machines || data.hosts || [];
+        document.getElementById('hosts-grid').innerHTML = hosts.map(h => `
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;"><strong>${h.name}</strong><span class="pill">${h.status || (h.online ? 'online' : 'offline')}</span></div>
+            <div style="color:var(--muted);font-size:13px;margin-top:6px;">${h.os}/${h.arch} · Models: ${(h.models || h.loadedModels || []).join(', ') || 'Companion'}</div>
+          </div>
+        `).join('');
+        const stages = (data.executionGraph && data.executionGraph.stages) || [];
+        document.getElementById('flow-stages').innerHTML = stages.map(s => `
+          <div class="card"><strong>${s.label}</strong><div class="pill">${s.state}</div><div style="color:var(--muted);font-size:12px;margin-top:6px;">${s.machine} · ${s.model}</div></div>
+        `).join('');
+      } catch {
+        statusEl.textContent = 'Offline / Local Mode';
+      }
+    }
+    loadSnapshot();
+  </script>
+</body>
+</html>
