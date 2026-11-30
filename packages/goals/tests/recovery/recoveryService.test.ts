@@ -58,7 +58,7 @@ async function drive(service: ReturnType<typeof createRecoveryService>, outcomes
 describe('RecoveryService.decide', () => {
   it('retries a transient failure with a backoff hint, then the target succeeds', async () => {
     const service = createRecoveryService(deps());
-    const trace = await drive(service, [err('EXECUTION_FAILED', 'connect ECONNRESET 10.0.0.2:443', true), undefined]);
+    const trace = await drive(service, [err('EXECUTION_FAILED', 'connect ECONNRESET 192.0.2.10:443', true), undefined]);
     expect(trace.final).toBe('succeeded');
     expect(trace.decisions).toHaveLength(1);
     expect(trace.decisions[0]).toMatchObject({ action: 'retry', failureClass: 'transient' });

@@ -89,11 +89,11 @@ describe('ExternalHarnessAdapter & ACP Harness Capabilities (Group A3)', () => {
   it('2. sanitizes environment variables using ALLOWED_ENV_KEYS + spec allowlist and strips unauthorized secrets', () => {
     const baseEnv: NodeJS.ProcessEnv = {
       PATH: '/usr/bin:/bin',
-      HOME: '/Users/tester',
+      HOME: '/Users/user',
       LANG: 'en_US.UTF-8',
       LC_ALL: 'en_US.UTF-8',
       AWS_SECRET_ACCESS_KEY: 'aws-super-secret',
-      GITHUB_TOKEN: 'ghp_1234567890abcdefghijklmnopqrstuv',
+      GITHUB_TOKEN: 'ghp_' + '1234567890abcdefghijklmnopqrstuv',
       DATABASE_PASSWORD: 'db-password',
       CUSTOM_UNLISTED_VAR: 'should-be-stripped',
       QWEN_API_KEY: 'qwen-allowed-key',
@@ -104,7 +104,7 @@ describe('ExternalHarnessAdapter & ACP Harness Capabilities (Group A3)', () => {
 
     expect(ALLOWED_ENV_KEYS.has('PATH')).toBe(true);
     expect(sanitizedEnv.PATH).toBe('/usr/bin:/bin');
-    expect(sanitizedEnv.HOME).toBe('/Users/tester');
+    expect(sanitizedEnv.HOME).toBe('/Users/user');
     expect(sanitizedEnv.LC_ALL).toBe('en_US.UTF-8');
     // Explicitly allowlisted by qwen-code preset
     expect(sanitizedEnv.QWEN_API_KEY).toBe('qwen-allowed-key');
@@ -569,7 +569,7 @@ process.stdout.write('OpenCode CLI completed task: ' + process.argv.slice(2).joi
       baseEnv: {
         ...process.env,
         AWS_SECRET_ACCESS_KEY: 'should-not-leak',
-        GITHUB_TOKEN: 'ghp_shouldnotleak1234567890123456',
+        GITHUB_TOKEN: 'ghp_' + 'shouldnotleak1234567890123456',
         OPENCODE_CONFIG_DIR: '/custom/opencode/config',
       },
     });

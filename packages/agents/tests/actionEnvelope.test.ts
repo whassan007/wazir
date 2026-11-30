@@ -142,7 +142,7 @@ describe('ActionEnvelope & Protocol Normalization', () => {
     const decision = await policy.authorize({
       tool: action.tool!,
       input: action.input as Record<string, unknown>,
-      projectRoot: '/home/wael/Code/Wazir',
+      projectRoot: '/home/user/Code/Wazir',
     });
 
     expect(decision.decision).toBe('deny');

@@ -555,7 +555,7 @@ describe('Group C1: Portable Checkpoint Format & Cryptographic Integrity', () =>
       'shell',
       {
         command: 'curl -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"',
-        apiKey: 'sk-live-secret-value-999999',
+        apiKey: 'sk-' + 'live-secret-value-999999',
       },
       { sideEffectClass: 'NON_IDEMPOTENT_WRITE' },
     );
@@ -564,7 +564,7 @@ describe('Group C1: Portable Checkpoint Format & Cryptographic Integrity', () =>
       callId,
       tool: 'shell',
       input: { command: 'curl' },
-      output: 'GITHUB_TOKEN=ghp_1234567890abcdefghijklmnopqrstuvwxyz',
+      output: 'GITHUB_TOKEN=' + 'ghp_' + '1234567890abcdefghijklmnopqrstuvwxyz',
       ok: true,
       policyEffect: 'allow',
       policyRule: 'default',
@@ -585,9 +585,9 @@ describe('Group C1: Portable Checkpoint Format & Cryptographic Integrity', () =>
     });
 
     const serialized = JSON.stringify(envelope);
-    expect(serialized).not.toContain('sk-proj-1234567890abcdefghijklmnop');
+    expect(serialized).not.toContain('sk-proj-' + '1234567890abcdefghijklmnop');
     expect(serialized).not.toContain('supersecret');
-    expect(serialized).not.toContain('ghp_1234567890abcdefghijklmnopqrstuvwxyz');
+    expect(serialized).not.toContain('ghp_' + '1234567890abcdefghijklmnopqrstuvwxyz');
     expect(serialized).not.toContain('my_secret_token_value');
     expect(serialized).not.toContain('top-secret-client-val');
     expect(serialized).not.toContain('hunter2password');

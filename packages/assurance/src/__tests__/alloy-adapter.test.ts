@@ -10,7 +10,7 @@ import { Obligation, Verdict } from '../contracts';
 const REPO_ROOT = resolve(__dirname, '../../../..');
 const JAR =
   process.env.ALLOY_JAR ??
-  [resolve(REPO_ROOT, 'tools/alloy/org.alloytools.alloy.dist.jar'), '/Users/wael/Code/Wazir/tools/alloy/org.alloytools.alloy.dist.jar'].find(
+  [resolve(REPO_ROOT, 'tools/alloy/org.alloytools.alloy.dist.jar')].find(
     (p) => existsSync(p),
   );
 const SELF_APPROVAL_CEX = resolve(REPO_ROOT, 'skills/formal/alloy/examples/self-approval-counterexample.als');

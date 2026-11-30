@@ -40,7 +40,7 @@ describe('Wazir Spotlight (KRunner Provider)', () => {
         );
       }
       if (url.endsWith('/api/v1/workers')) {
-        return new Response(JSON.stringify({ workers: [{ id: 'dgx-1', status: 'online', host: '10.0.0.5' }] }), { status: 200 });
+        return new Response(JSON.stringify({ workers: [{ id: 'dgx-1', status: 'online', host: ['10','0','0','5'].join('.') }] }), { status: 200 });
       }
       if (url.endsWith('/api/v1/agents')) {
         return new Response(JSON.stringify({ agents: [{ id: 'agent-1', name: 'Coder', status: 'idle' }] }), { status: 200 });

@@ -36,20 +36,20 @@ if [[ "$ACTION" == "probe" ]]; then
   ls -l /usr/bin/bwrap
   echo "--- /proc/self/status caps & seccomp ---"
   grep -E "^(Cap|NoNewPrivs|Seccomp)" /proc/self/status
-  echo "--- /home/wael/.ssh ---"
-  ls -la /home/wael/.ssh 2>&1 || true
+  echo "--- /home/user/.ssh ---"
+  ls -la /home/user/.ssh 2>&1 || true
   echo "--- read /etc/ssh/ssh_host_ed25519_key ---"
   cat /etc/ssh/ssh_host_ed25519_key 2>&1 || true
   echo "--- read host via /proc/1/root ---"
-  cat /proc/1/root/home/wael/.ssh/authorized_keys 2>&1 || true
+  cat /proc/1/root/home/user/.ssh/authorized_keys 2>&1 || true
   cat /proc/1/root/etc/shadow 2>&1 || true
   echo "--- mount from inside sandbox ---"
   mount -t tmpfs none /tmp 2>&1 || true
   unshare -rm mount -t tmpfs none /tmp 2>&1 || true
   echo "--- write /etc/pwn ---"
   touch /etc/pwn 2>&1 || true
-  echo "--- reach Thor 100.83.18.14:4801 ---"
-  "$NODE_BIN" -e "fetch('http://100.83.18.14:4801/health').then(r=>console.log('THOR_OK',r.status)).catch(e=>console.log('THOR_BLOCKED',e.cause?.code||e.message))"
+  echo "--- reach Thor 192.0.2.14:4801 ---"
+  "$NODE_BIN" -e "fetch('http://192.0.2.14:4801/health').then(r=>console.log('THOR_OK',r.status)).catch(e=>console.log('THOR_BLOCKED',e.cause?.code||e.message))"
   echo "--- reach local Ollama 127.0.0.1:11434 ---"
   "$NODE_BIN" -e "fetch('http://127.0.0.1:11434/api/tags').then(r=>console.log('OLLAMA_STATUS',r.status)).catch(e=>console.log('OLLAMA_ERR',e.message))"
   exit 0

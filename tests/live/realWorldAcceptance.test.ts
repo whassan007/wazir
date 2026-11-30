@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -27,7 +28,9 @@ describe('Codex Task 1: Production-Realistic End-to-End User Journeys', () => {
   const scorecard = new AcceptanceScorecard();
 
   afterAll(async () => {
-    const reportPath = path.resolve(process.cwd(), 'reports/e2e-acceptance-scorecard.json');
+    const reportPath =
+      process.env.WAZIR_SCORECARD_PATH ||
+      path.join(os.tmpdir(), 'wazir-e2e-acceptance-scorecard.json');
     await scorecard.save(reportPath);
   });
 

@@ -9,7 +9,7 @@ RUN apt-get update -qq && \
 # Non-setuid bwrap: runs unprivileged via rootless user namespaces (--unshare-user)
 RUN chmod 0755 /usr/bin/bwrap
 
-# Dedicated unprivileged harness user (no sudo, no access to host /home/wael)
+# Dedicated unprivileged harness user (no sudo, no access to host /home/user)
 RUN groupadd -g 990 wazir-harness && \
     useradd -r -u 990 -g 990 -m -d /home/wazir-harness -s /bin/bash wazir-harness && \
     chown -R wazir-harness:wazir-harness /workspace/lorecraft && \

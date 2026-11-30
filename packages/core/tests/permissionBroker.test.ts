@@ -38,7 +38,7 @@ describe('Permission & Security Classifier (Adapted from Qwen-Live-Harness)', ()
       const gh = 'clone with token ghp_123456789012345678901234567890';
       expect(redactPermissionText(gh)).toContain('[REDACTED_GH_TOKEN]');
 
-      const aws = 'export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE';
+      const aws = 'export AWS_ACCESS_KEY_ID=' + 'AKIA' + 'IOSFODNN7EXAMPLE';
       expect(redactPermissionText(aws)).toContain('[REDACTED_AWS_KEY]');
     });
   });

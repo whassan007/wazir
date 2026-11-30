@@ -30,7 +30,7 @@ describe('Diagnostics & Public Portal API routes', () => {
     expect(demo.demo).toBe(true);
     expect(demo.sanitized).toBe(true);
     const serialized = JSON.stringify(demo);
-    expect(serialized).not.toContain('100.113.62.112');
+    expect(serialized).not.toContain('192.0.2.112');
     expect(serialized).not.toContain('WaelMacPro');
     expect(serialized).not.toContain('waelbot');
     expect(demo.executionGraph.stages.length).toBe(7);

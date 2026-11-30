@@ -99,7 +99,7 @@ if (!promptFile) {
 const prompt = fs.readFileSync(promptFile, 'utf8');
 let result;
 if (target === 'dgx') {
-  result = await runOllama('http://100.113.62.112:11434', 'qwen3-coder:30b', prompt, taskId, 'dgx_spark');
+  result = await runOllama('http://192.0.2.112:11434', 'qwen3-coder:30b', prompt, taskId, 'dgx_spark');
 } else if (target === 'mlx') {
   result = await runOpenAiCompat('http://127.0.0.1:8080', 'mlx-community/Qwen3.5-9B-6bit', prompt, taskId, 'WaelMacPro.local');
 } else {

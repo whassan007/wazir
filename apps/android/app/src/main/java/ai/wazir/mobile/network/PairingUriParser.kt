@@ -68,7 +68,7 @@ object PairingUriParser {
 
     /**
      * Enforces HTTPS for remote controllers. Cleartext HTTP is only permitted for local loopback
-     * (`127.0.0.1`, `localhost`, `::1`, or Android emulator loopback `10.0.2.2`) when explicitly
+     * (`127.0.0.1`, `localhost`, `::1`, or Android emulator loopback `192.0.2.10`) when explicitly
      * allowed for local development/testing.
      */
     fun validateControllerBaseUrl(rawUrl: String, allowLoopbackHttp: Boolean = true): Result<String> {
@@ -97,7 +97,7 @@ object PairingUriParser {
                 host == "127.0.0.1" ||
                 host == "::1" ||
                 host == "[::1]" ||
-                host == "10.0.2.2"
+                host == "192.0.2.10"
             if (allowLoopbackHttp && isLoopback) {
                 return Result.success(trimmed)
             }

@@ -27,7 +27,7 @@ ok() { echo "ok: $*"; pass=$((pass + 1)); }
 # and keys it never touches (with awkward string content).
 dconf write /org/gnome/desktop/interface/color-scheme "'default'"
 dconf write /org/gnome/desktop/interface/gtk-theme "'Yaru'"
-dconf write /org/gnome/desktop/background/picture-uri "'file:///home/u/a \"b\" \$(x).png'"
+dconf write /org/gnome/desktop/background/picture-uri "'file:///home/user/a \"b\" \$(x).png'"
 dconf write /org/gnome/shell/favorite-apps "['firefox.desktop', 'org.gnome.Nautilus.desktop']"
 dconf write /org/gnome/mutter/dynamic-workspaces false
 dconf write /org/other/untouched "'keep'"

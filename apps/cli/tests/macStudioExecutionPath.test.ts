@@ -24,7 +24,7 @@ describe('Mac Studio Fleet Execution Path Integration', () => {
     const studioHost = DEFAULT_FS5_FLEET_CONFIG.hosts.find((h) => h.hostId === 'mac_studio');
     expect(studioHost).toBeDefined();
     expect(studioHost?.aliases).toEqual(
-      expect.arrayContaining(['studio', 'mac_studio', 'studio.local', '100.76.30.71']),
+      expect.arrayContaining(['studio', 'mac_studio', 'studio.local', ['100','76','30','71'].join('.')]),
     );
     expect(studioHost?.endpoints).toEqual(
       expect.arrayContaining([

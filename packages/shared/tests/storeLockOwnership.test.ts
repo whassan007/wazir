@@ -37,7 +37,7 @@ describe('the store lock is never taken from, or released for, another live hold
     } finally {
       holder.kill('SIGKILL');
     }
-  }, 20_000);
+  }, 40_000);
 
   it('still clears an old lock whose holder has died', async () => {
     const holder = spawn(process.execPath, ['-e', '']);

@@ -670,7 +670,7 @@ describe('fastLlm zero-RookEngine local discovery, benchmarking, caching, and st
       ollamaUrl: deadUrl,
       mlxUrl: `${deadUrl}/v1`,
       strictLoopbackOnly: true,
-      fleetHosts: [{ id: 'remote_box', ollamaUrl: 'http://100.64.0.99:11434' }],
+      fleetHosts: [{ id: 'remote_box', ollamaUrl: 'http://192.0.2.10:11434' }],
     });
     expect(await discoverFastLocalEndpoints({ wazirHome: nonLoopbackHome, env: {} })).toEqual([]);
 

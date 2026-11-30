@@ -18,7 +18,7 @@ class PairingUriParserTest {
         assertEquals("pair-123456", parsed.sessionId)
         assertEquals(validSecret, parsed.pairingSecret)
         assertEquals("My Mac", parsed.controllerName)
-        assertEquals("https://10.0.0.5:8443", parsed.controllerUrl)
+        assertEquals("https://192.0.2.10:8443", parsed.controllerUrl)
         assertEquals("SHA256:AA:BB", parsed.tlsCertFingerprint)
         assertEquals("1.0.0", parsed.apiVersion)
     }
@@ -96,7 +96,7 @@ class PairingUriParserTest {
     fun `accepts loopback http when allowed`() {
         assertTrue(PairingUriParser.validateControllerBaseUrl("http://127.0.0.1:8080", allowLoopbackHttp = true).isSuccess)
         assertTrue(PairingUriParser.validateControllerBaseUrl("http://localhost:8080", allowLoopbackHttp = true).isSuccess)
-        assertTrue(PairingUriParser.validateControllerBaseUrl("http://10.0.2.2:8080", allowLoopbackHttp = true).isSuccess)
+        assertTrue(PairingUriParser.validateControllerBaseUrl("http://192.0.2.10:8080", allowLoopbackHttp = true).isSuccess)
     }
 
     @Test

@@ -98,7 +98,7 @@ quota-constrained production execution.
 
     { "id": "claude-work", "label": "Subscription A", "provider": "anthropic", "kind": "subscription",
       "integration": "vendor-cli", "agents": ["claude-code@work"], "quotaGroup": "anthropic-work-plan",
-      "env": { "CLAUDE_CONFIG_DIR": "/home/me/.claude-work" },
+      "env": { "CLAUDE_CONFIG_DIR": "/home/user/.claude-work" },
       "reserveFor": ["complex", "critical-review"], "priority": 5,
       "limits": [
         { "unit": "requests", "window": "5h", "limit": 40, "source": "configured", "note": "set from your plan" },

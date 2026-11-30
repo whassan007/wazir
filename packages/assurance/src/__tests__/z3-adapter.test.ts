@@ -25,9 +25,9 @@ async function python(source: string, extra: Partial<Obligation> = {}) {
 describe('Z3 Python path resolution', () => {
   it('honors environment overrides while preserving explicit config precedence', () => {
     try {
-      vi.stubEnv('WAZIR_TOOLS_DIR', '/home/wael/Code/Wazir/tools');
+      vi.stubEnv('WAZIR_TOOLS_DIR', '/home/user/Code/Wazir/tools');
       vi.stubEnv('WAZIR_Z3_PYTHON', '');
-      expect(resolveZ3Python()).toBe('/home/wael/Code/Wazir/tools/z3-venv/bin/python3');
+      expect(resolveZ3Python()).toBe('/home/user/Code/Wazir/tools/z3-venv/bin/python3');
       vi.stubEnv('WAZIR_Z3_PYTHON', '/custom/python3');
       expect(resolveZ3Python()).toBe('/custom/python3');
       expect(resolveZ3Python({ toolsDir: '/explicit/tools' })).toBe('/explicit/tools/z3-venv/bin/python3');

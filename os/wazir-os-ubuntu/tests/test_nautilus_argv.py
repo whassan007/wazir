@@ -65,7 +65,7 @@ class NautilusArgvTests(unittest.TestCase):
         )
 
     def test_adversarial_names_are_separate_argv_elements(self):
-        base = "/home/u/Docs"
+        base = "/home/user/Docs"
         for action_id, _label, text in ext.ACTIONS:
             for name in ADVERSARIAL:
                 with self.subTest(action=action_id, name=name):

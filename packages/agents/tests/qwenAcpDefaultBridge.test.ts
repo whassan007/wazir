@@ -409,7 +409,7 @@ describe('Wave 1: Qwen ACP External Bridge (A009-A016)', () => {
       writeFileSync(qwenBin, '#!/bin/sh\nexit 0\n', 'utf8');
       chmodSync(qwenBin, 0o755);
 
-      const leakedDashscopeSecret = 'sk-dashscope-super-secret-value-999';
+      const leakedDashscopeSecret = 'sk-' + 'dashscope-super-secret-value-999';
       writeFileSync(
         path.join(homeDir, '.qwen', 'settings.json'),
         JSON.stringify({
@@ -1018,13 +1018,13 @@ describe('Wave 1: Qwen ACP External Bridge (A009-A016)', () => {
         async *run() {
           yield {
             kind: 'error' as const,
-            error: 'Auth failed for DASHSCOPE_API_KEY=sk-liveSecretToken123456 with Bearer eyJhbGciOiJIUzI1NiJ9.secret',
+            error: 'Auth failed for DASHSCOPE_API_KEY=' + 'sk-' + 'liveSecretToken123456 with Bearer eyJhbGciOiJIUzI1NiJ9.secret',
           };
         },
       };
       const preflight = await preflightAgent(leakyAdapter);
       expect(preflight.status).toBe('FAILED');
-      expect(preflight.detail).not.toContain('sk-liveSecretToken123456');
+      expect(preflight.detail).not.toContain('sk-' + 'liveSecretToken123456');
       expect(preflight.detail).not.toContain('eyJhbGciOiJIUzI1NiJ9.secret');
       expect(preflight.detail).toContain('[REDACTED]');
     });

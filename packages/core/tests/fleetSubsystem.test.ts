@@ -22,7 +22,7 @@ const SAMPLE_HOSTS: FleetHostConfig[] = [
     name: 'Jetson AGX Thor',
     aliases: ['thor'],
     os: 'linux',
-    tailscaleIP: '100.83.18.14',
+    tailscaleIP: '192.0.2.14',
     sshTarget: 'jetson',
     memoryGB: 128,
     runtimes: [{ kind: 'ollama', port: 11434 }],
@@ -32,7 +32,7 @@ const SAMPLE_HOSTS: FleetHostConfig[] = [
     name: 'DGX Spark',
     aliases: ['spark'],
     os: 'linux',
-    tailscaleIP: '100.113.62.112',
+    tailscaleIP: '192.0.2.112',
     sshTarget: 'dgx',
     memoryGB: 128,
     runtimes: [
@@ -91,8 +91,8 @@ describe('Wazir Core Fleet Subsystem', () => {
   it('parses Tailscale status JSON, Linux/Windows metrics, and progress percentages', () => {
     const peers = parseTailscaleStatusJson(
       JSON.stringify({
-        Self: { HostName: 'macbook', TailscaleIPs: ['100.80.184.43'], Online: true },
-        Peer: { p1: { HostName: 'dgx', TailscaleIPs: ['100.113.62.112'], Online: true } },
+        Self: { HostName: 'macbook', TailscaleIPs: ['192.0.2.43'], Online: true },
+        Peer: { p1: { HostName: 'dgx', TailscaleIPs: ['192.0.2.112'], Online: true } },
       }),
     );
     expect(peers).toHaveLength(2);

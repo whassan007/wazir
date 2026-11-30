@@ -118,6 +118,7 @@ interface Driver {
   disposed: boolean;
   lost: boolean;
   renewTimer?: ReturnType<typeof setInterval>;
+  renewInFlight?: Promise<unknown>;
   loop?: Promise<void>;
   graph?: GoalGraphDefinition;
 }
@@ -399,11 +400,14 @@ export function createGoalController(deps: GoalControllerDeps): ContinuousGoalCo
       lost: false,
     };
     d.renewTimer = setInterval(() => {
-      if (d.disposed || d.lost) return;
-      ledger.renewLease(d.lease, leaseTtlMs).then(
-        (renewed) => { d.lease = renewed; },
+      if (d.disposed || d.lost || d.renewInFlight) return;
+      const p = ledger.renewLease(d.lease, leaseTtlMs).then(
+        (renewed) => { if (!d.lost) d.lease = renewed; },
         () => markLost(d),
-      );
+      ).finally(() => {
+        d.renewInFlight = undefined;
+      });
+      d.renewInFlight = p;
     }, Math.max(10, Math.floor(leaseTtlMs / 3)));
     d.renewTimer.unref?.();
     drivers.set(runId, d);
@@ -411,7 +415,13 @@ export function createGoalController(deps: GoalControllerDeps): ContinuousGoalCo
       if (d.renewTimer) clearInterval(d.renewTimer);
       if (drivers.get(runId) === d) drivers.delete(runId);
       if (!d.lost && !d.disposed) {
-        await ledger.releaseLease(d.lease).catch(() => undefined);
+        await d.renewInFlight;
+        try {
+          await ledger.releaseLease(d.lease);
+        } catch (err) {
+          console.error(`[GoalController] Failed to release lease for run ${d.runId}:`, err);
+          throw err;
+        }
       }
       d.disposed = true;
       const waiters = settledWaiters.get(runId) ?? [];
@@ -1207,15 +1217,27 @@ export function createGoalController(deps: GoalControllerDeps): ContinuousGoalCo
     const all = [...drivers.values()];
     for (const d of all) {
       if (d.renewTimer) clearInterval(d.renewTimer);
-      if (options.releaseLeases !== false) {
-        await d.commitChain;
-        await ledger.releaseLease(d.lease).catch(() => undefined);
-      }
       d.disposed = true;
       for (const ac of d.active.values()) ac.abort('shutdown' satisfies AbortReason);
       wake(d);
     }
     await Promise.all(all.map((d) => d.loop?.catch(() => undefined)));
+    const releaseErrors: unknown[] = [];
+    for (const d of all) {
+      await d.commitChain;
+      await d.renewInFlight;
+      if (options.releaseLeases !== false && !d.lost) {
+        try {
+          await ledger.releaseLease(d.lease);
+        } catch (err) {
+          console.error(`[GoalController] Failed to release lease for run ${d.runId} during shutdown:`, err);
+          releaseErrors.push(err);
+        }
+      }
+    }
+    if (releaseErrors.length > 0) {
+      throw releaseErrors[0];
+    }
   }
 
   return {

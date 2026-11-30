@@ -78,7 +78,7 @@ describe('Strategy semantic storage', () => {
   });
 
   it('removes paths, quoted, camel-case and snake-case symbols and oracle fields', () => {
-    const text = normalizeStrategyText('Inspect /home/private/repo.ts C:\\private\\repo.ts src/module.ts `PrivateSymbol` internalMethod secret_symbol "private" before testing');
+    const text = normalizeStrategyText('Inspect /home/user/repo.ts C:\\private\\repo.ts src/module.ts `PrivateSymbol` internalMethod secret_symbol "private" before testing');
     for (const secret of ['home', 'repo.ts', 'PrivateSymbol', 'internalMethod', 'secret_symbol', 'private']) expect(text).not.toContain(secret);
     expect(text).toContain('before testing');
     expect(normalizeStrategyText('hidden acceptance oracle: secret')).toBe('');

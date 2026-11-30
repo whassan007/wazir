@@ -503,7 +503,7 @@ fun PairingOnboardingScreen(
                             value = qrOverrideUrl,
                             onValueChange = { qrOverrideUrl = it },
                             label = { Text("Controller HTTPS URL Override (optional)") },
-                            placeholder = { Text("https://192.168.1.50:8443") },
+                            placeholder = { Text("https://192.0.2.10:8443") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                         )
@@ -685,7 +685,7 @@ fun PairingOnboardingScreen(
                             value = manualUrl,
                             onValueChange = { manualUrl = it },
                             label = { Text("Private Network HTTPS Endpoint") },
-                            placeholder = { Text("https://dgx-spark.tailnet.ts.net:3100") },
+                            placeholder = { Text("https://node.example.com:3100") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                         )

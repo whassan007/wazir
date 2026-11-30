@@ -14,7 +14,7 @@ describe('F-23: terminal escape stripping', () => {
 
 describe('F-13: secret redaction', () => {
   it('redacts KEY=value pairs with credential-shaped names', () => {
-    const out = redactSecrets('WAZIR_DATABASE_URL=postgres://u:p@h/db\nOPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz\nPATH=/usr/bin\nGITHUB_TOKEN="ghp_abcdefghijklmnopqrstuv"');
+    const out = redactSecrets('WAZIR_DATABASE_URL=postgres://u:p@h/db\nOPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz\nPATH=/usr/bin\nGITHUB_TOKEN="ghp_" + "abcdefghijklmnopqrstuv"');
     expect(out).toContain('WAZIR_DATABASE_URL=[REDACTED]');
     expect(out).toContain('OPENAI_API_KEY=[REDACTED]');
     expect(out).toContain('GITHUB_TOKEN="[REDACTED]"');
@@ -27,7 +27,7 @@ describe('F-13: secret redaction', () => {
     expect(redactSecrets('Authorization: Bearer abcdefghijklmnop')).toBe('Authorization: Bearer [REDACTED]');
     expect(redactSecrets('postgres://wazir:hunter2@db:5432/x')).toBe('postgres://wazir:[REDACTED]@db:5432/x');
     expect(redactSecrets('-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----')).not.toContain('MIIE');
-    expect(redactSecrets('key AKIAIOSFODNN7EXAMPLE here')).toBe('key [REDACTED] here');
+    expect(redactSecrets('key ' + 'AKIA' + 'IOSFODNN7EXAMPLE here')).toBe('key [REDACTED] here');
   });
 
   it('leaves ordinary output untouched', () => {

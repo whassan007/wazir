@@ -12,6 +12,6 @@
    - Tool execution enforces realpath workspace containment (`packages/tools/`) and PolicyEngine approval rules.
 4. **Diagnostic Telemetry (`@wazir/observability`)**:
    - Zero telemetry before affirmative acceptance.
-   - Strict allowlist + regex redaction strips API keys (`sk-`, `ghp_`, `nvapi-`, `Bearer`), emails, IPv4 addresses, and `/Users/...` or `/home/...` paths; max 8 KB payload limit; per-installation rate limiting.
+   - Strict allowlist + regex redaction strips API keys (`sk-`, `ghp_`, `nvapi-`, `Bearer`), emails, IPv4 addresses, and `/Users/user` or `/home/user` paths; max 8 KB payload limit; per-installation rate limiting.
 5. **Distributed Workers**:
    - Authenticated registration (`WAZIR_REGISTRATION_TOKEN`), per-computer tokens, and lease-fenced execution claims.

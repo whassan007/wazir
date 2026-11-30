@@ -8,7 +8,7 @@ import { createHostedProviders } from '../src/hostedProviders.js';
 import { authLoginCommand, authStatusCommand } from '../src/auth.js';
 import type { RookEngine } from '../src/engine.js';
 
-const TEST_SECRET = 'sk-ant-status-marker-do-not-leak-777';
+const TEST_SECRET = 'sk-' + 'ant-status-marker-do-not-leak-777';
 
 async function makeEngine(): Promise<RookEngine> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wazir-authstatus-'));

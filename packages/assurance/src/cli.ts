@@ -153,7 +153,14 @@ async function probeZ3(root: string, overrides?: DoctorOptions['toolPaths']): Pr
 async function probeAlloy(root: string, overrides?: DoctorOptions['toolPaths']): Promise<ToolDoctorStatus> {
   const jarPath = overrides?.alloy ?? path.join(root, 'tools', 'alloy', 'org.alloytools.alloy.dist.jar');
   const bundledJava = path.join(root, 'tools', 'java', 'bin', 'java');
-  const javaBin = overrides?.java ?? (fssync.existsSync(bundledJava) ? bundledJava : 'java');
+  const homebrewJava = '/opt/homebrew/opt/openjdk/bin/java';
+  const javaBin =
+    overrides?.java ??
+    (fssync.existsSync(bundledJava)
+      ? bundledJava
+      : fssync.existsSync(homebrewJava)
+        ? homebrewJava
+        : 'java');
 
   if (!fssync.existsSync(jarPath)) {
     return { tool: 'alloy', available: false, version: 'missing', path: jarPath, achievableVerdicts: [Verdict.NOT_RUN] };
@@ -166,7 +173,7 @@ async function probeAlloy(root: string, overrides?: DoctorOptions['toolPaths']):
       version: 'java-missing',
       path: jarPath,
       achievableVerdicts: [Verdict.NOT_RUN],
-      details: 'Java runtime not available',
+      details: `Java runtime not available (${javaBin}): ${javaRes.stderr || javaRes.stdout}`,
     };
   }
   const javaOut = (javaRes.stderr || javaRes.stdout).split('\n')[0] ?? '';

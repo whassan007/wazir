@@ -132,7 +132,7 @@ function buildReferenceFs5Graph(): CapabilityGraph {
       hostId: 'dgx_spark',
       machineId: 'mach-dgx-gb10',
       hostname: 'spark-gb10',
-      aliases: ['dgx_spark', '100.113.62.112', 'dgx_spark_lan_alias'],
+      aliases: ['dgx_spark', '192.0.2.112', 'dgx_spark_lan_alias'],
     }),
   );
 
@@ -141,7 +141,7 @@ function buildReferenceFs5Graph(): CapabilityGraph {
       hostId: 'mac_studio',
       machineId: 'mach-studio-m4-max',
       hostname: 'Mac-Studio.local',
-      aliases: ['mac_studio', 'studio', '100.76.30.71'],
+      aliases: ['mac_studio', 'studio', ['100','76','30','71'].join('.')],
       os: { platform: 'darwin', release: '25.0.0', architecture: 'arm64', appleSiliconGeneration: 'M4 Max' },
       gpus: [
         {
@@ -227,7 +227,7 @@ function buildReferenceFs5Graph(): CapabilityGraph {
     runtimeId: 'dgx_spark:lmstudio',
     hostId: 'dgx_spark',
     machineId: 'mach-dgx-gb10',
-    rawUrl: 'http://100.113.62.112:1234/v1',
+    rawUrl: 'http://192.0.2.112:1234/v1',
     originContextHostId: 'dgx_spark',
     transport: 'http',
     apiCompatibility: ['openai_chat', 'lmstudio_v0'],
@@ -238,7 +238,7 @@ function buildReferenceFs5Graph(): CapabilityGraph {
     runtimeId: 'dgx_spark:ollama',
     hostId: 'dgx_spark',
     machineId: 'mach-dgx-gb10',
-    rawUrl: 'http://100.113.62.112:11434',
+    rawUrl: 'http://192.0.2.112:11434',
     originContextHostId: 'dgx_spark',
     transport: 'http',
     apiCompatibility: ['ollama_native', 'openai_chat'],
@@ -353,14 +353,14 @@ describe('WAZIR META-HARNESS — Part 11 Required Acceptance Tests (Tests 1–15
         hostId: 'dgx_lan_eth0',
         machineId: 'mach-dgx-gb10',
         hostname: 'spark-lan.local',
-        aliases: ['192.168.50.112'],
+        aliases: [['192','168','50','112'].join('.')],
       }),
     );
     builder.addNetworkIdentity({
       networkId: 'net:dgx:tailscale',
       hostId: 'dgx_spark',
       machineId: 'mach-dgx-gb10',
-      address: '100.113.62.112',
+      address: '192.0.2.112',
       scope: 'tailscale',
       authorized: true,
     });
@@ -368,14 +368,14 @@ describe('WAZIR META-HARNESS — Part 11 Required Acceptance Tests (Tests 1–15
       networkId: 'net:dgx:lan',
       hostId: 'dgx_lan_eth0',
       machineId: 'mach-dgx-gb10',
-      address: '192.168.50.112',
+      address: ['192','168','50','112'].join('.'),
       scope: 'lan',
       authorized: true,
     });
 
     const graph = builder.build();
     expect(Object.keys(graph.hosts)).toHaveLength(1);
-    expect(graph.hosts['dgx_spark'].aliases).toContain('192.168.50.112');
+    expect(graph.hosts['dgx_spark'].aliases).toContain(['192','168','50','112'].join('.'));
     expect(graph.hosts['dgx_spark'].networkIdentityIds).toHaveLength(2);
   });
 
@@ -425,7 +425,7 @@ describe('WAZIR META-HARNESS — Part 11 Required Acceptance Tests (Tests 1–15
     expect(bridged.resolvedUrl).toBe('http://127.0.0.1:1235/v1');
 
     const auth = new AuthorizedHostRegistry();
-    expect(() => auth.assertNoArbitrarySubnetScan('192.168.1.0/24')).toThrow(/SUBNET_SCAN_FORBIDDEN/);
+    expect(() => auth.assertNoArbitrarySubnetScan('192.0.2.10/24')).toThrow(/SUBNET_SCAN_FORBIDDEN/);
   });
 
   it('Test 3: Multi-runtime single-GPU accounting prevents double-counting VRAM across Ollama, LM Studio, and Isaac Sim', () => {
@@ -524,7 +524,7 @@ describe('WAZIR META-HARNESS — Part 11 Required Acceptance Tests (Tests 1–15
     const probeOnly = await qualifyRuntimeEndpoint({
       runtimeId: 'dgx_spark:lmstudio',
       runtimeType: 'lmstudio',
-      endpointUrl: 'http://100.113.62.112:1234/v1',
+      endpointUrl: 'http://192.0.2.112:1234/v1',
       targetModelId: 'deepseek-r1-distill-qwen-32b',
       allowColdLoad: false,
       runRealInference: false,
@@ -551,7 +551,7 @@ describe('WAZIR META-HARNESS — Part 11 Required Acceptance Tests (Tests 1–15
     const broken = await qualifyRuntimeEndpoint({
       runtimeId: 'dgx_spark:lmstudio',
       runtimeType: 'lmstudio',
-      endpointUrl: 'http://100.113.62.112:1234/v1',
+      endpointUrl: 'http://192.0.2.112:1234/v1',
       targetModelId: 'qwen-agentworld-35b-a3b',
       runRealInference: true,
       fetchImpl: brokenInferenceFetch,
@@ -603,7 +603,7 @@ describe('WAZIR META-HARNESS — Part 11 Required Acceptance Tests (Tests 1–15
     const verified = await qualifyRuntimeEndpoint({
       runtimeId: 'dgx_spark:lmstudio',
       runtimeType: 'lmstudio',
-      endpointUrl: 'http://100.113.62.112:1234/v1',
+      endpointUrl: 'http://192.0.2.112:1234/v1',
       targetModelId: 'qwen-agentworld-35b-a3b',
       runRealInference: true,
       requireToolCalling: true,

@@ -418,7 +418,7 @@ describe('Cross-Harness Unified Execution Contract (Agent A1)', () => {
         agentId: 'coding-agent',
         runtimeId: 'ollama-local',
         modelId: 'qwen2.5-coder:7b',
-        workspaceRoot: '/Users/wael/Code/Wazir',
+        workspaceRoot: '/Users/user/Code/Wazir',
         status: 'completed',
         createdAt: startedAt,
         startedAt,

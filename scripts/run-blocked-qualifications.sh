@@ -103,8 +103,8 @@ run_portal_qa() {
 run_step "portal-browser-qa" run_portal_qa
 
 # 7. Live fleet & external harness checks (non-fatal if offline, recorded in report)
-run_step "dgx-spark-ollama-probe" curl -fsS --max-time 5 http://100.113.62.112:11434/api/tags
-run_step "jetson-thor-probe" bash -c "curl -fsS --max-time 3 http://100.83.18.14:11434/api/tags || curl -fsS --max-time 3 http://127.0.0.1:14803/health || curl -fsS --max-time 3 http://127.0.0.1:14804/health"
+run_step "dgx-spark-ollama-probe" curl -fsS --max-time 5 http://192.0.2.112:11434/api/tags
+run_step "jetson-thor-probe" bash -c "curl -fsS --max-time 3 http://192.0.2.14:11434/api/tags || curl -fsS --max-time 3 http://127.0.0.1:14803/health || curl -fsS --max-time 3 http://127.0.0.1:14804/health"
 run_step "codex-preflight" node bin/wa.js agents check codex
 run_step "claude-code-preflight" node bin/wa.js agents check claude-code
 
