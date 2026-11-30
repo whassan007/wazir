@@ -409,7 +409,7 @@ describe('Phase 1: Multi-Surface Shared Capabilities (Web, Desktop, Mobile)', ()
     const sampleSshConfig = `
 # Production and Staging Wazir Fleet
 Host prod-fleet
-  HostName ${['10','24','0','15'].join('.')}
+  HostName 10.24.0.15
   User ubuntu
   Port 2222
   IdentityFile ~/.ssh/id_ed25519
@@ -455,7 +455,7 @@ Host *
     expect(importRes.body.imported).toHaveLength(2);
 
     const prodProfile = importRes.body.profiles.find((p) => p.alias === 'prod-fleet')!;
-    expect(prodProfile.hostName).toBe(['10','24','0','15'].join('.'));
+    expect(prodProfile.hostName).toBe('10.24.0.15');
     expect(prodProfile.user).toBe('ubuntu');
     expect(prodProfile.port).toBe(2222);
     expect(prodProfile.localForwardPort).toBe(4120);

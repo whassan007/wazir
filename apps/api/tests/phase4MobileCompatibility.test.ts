@@ -317,14 +317,14 @@ describe('Phase 4 (ISS-016): Mobile Version Reporting, Protocol Negotiation, and
         expect(httpLoopback.startsWith('http://')).toBe(true);
         expect(httpLoopback.startsWith('https://')).toBe(false);
 
-        const httpLan = detectDefaultAdvertiseHttpsUrl('http://192.0.2.10:4800/');
-        expect(httpLan).toBe('http://192.0.2.10:4800');
+        const httpLan = detectDefaultAdvertiseHttpsUrl('http://192.168.1.50:4800/');
+        expect(httpLan).toBe('http://192.168.1.50:4800');
 
         const httpsLoopback = detectDefaultAdvertiseHttpsUrl('https://127.0.0.1:4800');
         expect(httpsLoopback.startsWith('https://')).toBe(true);
 
-        const explicit = detectDefaultAdvertiseHttpsUrl('http://127.0.0.1:4800', 'http://192.0.2.10:4800/');
-        expect(explicit).toBe('http://192.0.2.10:4800');
+        const explicit = detectDefaultAdvertiseHttpsUrl('http://127.0.0.1:4800', 'http://10.0.0.15:4800/');
+        expect(explicit).toBe('http://10.0.0.15:4800');
       } finally {
         if (prevAdv !== undefined) process.env.WAZIR_ADVERTISE_URL = prevAdv;
         else delete process.env.WAZIR_ADVERTISE_URL;

@@ -9,7 +9,7 @@ it('carries real service evidence through tools, model context, compaction and a
     fetch: async request => ({ url: request.url, finalUrl: request.url, body: '<h1>Release</h1><p>Version 22.</p><script>malicious()</script>', contentType: 'text/html', bytesDownloaded: 100 }) });
   const evidence: GroundedDocument[] = [];
   const service = new WebGroundingService({ providers, policy: new PolicyEngine({ projectRoot: '/tmp', networkAllowed: true }),
-    resolver: async () => [{ address: ['93','184','216','34'].join('.'), family: 4 }], emit: async () => {}, retain: async e => { evidence.push(e as GroundedDocument); } });
+    resolver: async () => [{ address: '93.184.216.34', family: 4 }], emit: async () => {}, retain: async e => { evidence.push(e as GroundedDocument); } });
   const registry = new ToolRegistry(createWebTools(service));
   const agent = createCodingAgent({ webCapabilities: ['web.fetch'], maxTurns: 8 });
   let calls = 0; const contexts: string[] = [];

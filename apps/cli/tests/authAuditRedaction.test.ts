@@ -8,7 +8,7 @@ import { createHostedProviders } from '../src/hostedProviders.js';
 import { authLoginCommand, authLogoutCommand } from '../src/auth.js';
 import type { RookEngine } from '../src/engine.js';
 
-const TEST_SECRET = 'sk-' + 'openai-audit-redaction-marker-abc123';
+const TEST_SECRET = 'sk-openai-audit-redaction-marker-abc123';
 
 describe('provider_auth audit events — secret redaction', () => {
   let fetchMock: ReturnType<typeof vi.fn>;

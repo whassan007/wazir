@@ -103,7 +103,12 @@ for (const suite of testSuites) {
 
 const staleKnownFailures = [];
 for (const [id, entry] of knownFailures.entries()) {
-  if (Array.isArray(entry.platforms) && !entry.platforms.includes(process.platform)) {
+  const platforms = Array.isArray(entry.platforms)
+    ? entry.platforms
+    : typeof entry.platform === 'string' && entry.platform !== 'all'
+      ? [entry.platform]
+      : null;
+  if (platforms && !platforms.includes(process.platform)) {
     continue;
   }
   const observed = statusById.get(id);
@@ -122,6 +127,19 @@ const reportedTotal = typeof results.numTotalTests === 'number' ? results.numTot
 console.log(
   `Vitest verification summary: ${passedCount} passed, ${knownMatches.length} known failures, ${unexpectedFailures.length} unexpected failures, ${allowedSkipMatches.length} allowed skips, ${unexpectedSkips.length} unexpected skips (parsed=${parsedTotal}, runnerReported=${reportedTotal ?? 'missing'}).`,
 );
+
+if (knownMatches.length > 0) {
+  console.log('\nAllow-listed known failures observed:');
+  console.log('| Test ID | Platform | Issue | Reason |');
+  console.log('| --- | --- | --- | --- |');
+  for (const id of knownMatches) {
+    const entry = knownFailures.get(id);
+    const plat = entry?.platform ?? (Array.isArray(entry?.platforms) ? entry.platforms.join(',') : 'all');
+    const issue = entry?.issue ?? 'n/a';
+    const reason = (entry?.reason ?? '').replace(/\|/g, '\\|');
+    console.log(`| ${id} | ${plat} | ${issue} | ${reason} |`);
+  }
+}
 
 let hasError = false;
 

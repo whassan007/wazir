@@ -246,7 +246,7 @@ describe('Wazir Loop, Graph, Goal & Universal Shell Acceptance Suite', () => {
     expect(finalRun?.targets['L-003']?.status).toBe('completed');
     expect(execCounts['aldervale']).toBe(1);
     expect(execCounts['cinderford']).toBe(1);
-  }, 15_000);
+  });
 
   it('Scenario 10b: shutdown with releaseLeases !== false awaits in-flight renewal and leaves no held lease in the ledger', async () => {
     const storeFile = path.join(workspaceRoot, '.wazir', 'shutdown-release-lease.json');

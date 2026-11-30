@@ -8,7 +8,7 @@ import { createHostedProviders } from '../src/hostedProviders.js';
 import { authLoginCommand } from '../src/auth.js';
 import type { RookEngine } from '../src/engine.js';
 
-const TEST_SECRET = 'sk-' + 'ant-super-secret-test-marker-zzz999';
+const TEST_SECRET = 'sk-ant-super-secret-test-marker-zzz999';
 
 async function makeEngine(): Promise<RookEngine> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wazir-authlogin-'));
@@ -81,7 +81,7 @@ describe('authLoginCommand', () => {
 
   it('resolves the key from the provider environment variable when --api-key is omitted', async () => {
     const engine = await makeEngine();
-    process.env.OPENAI_API_KEY = 'sk-' + 'openai-env-marker';
+    process.env.OPENAI_API_KEY = 'sk-openai-env-marker';
 
     try {
       const result = await authLoginCommand(engine, 'openai', {});

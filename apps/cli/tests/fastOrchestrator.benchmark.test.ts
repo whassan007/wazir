@@ -362,7 +362,7 @@ describe('FastOrchestrator 100+ Regression & 1000-Request Latency Benchmark Suit
           // ignore cleanup kill errors
         }
         reject(new Error(`PTY session timed out. Output so far:\n${clean}`));
-      }, 45_000);
+      }, 15_000);
 
       let stage = 0;
       pty.onData((chunk) => {
