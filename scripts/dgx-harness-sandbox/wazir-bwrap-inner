@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ACTION="${1:-}"
+NODE_BIN="/opt/qwen-code/node/bin/node"
+QWEN_BIN="/opt/qwen-code/bin/qwen"
+SOCK_PATH="/run/ollama-bridge/ollama.sock"
+
+# Start local-only loopback relay inside the --unshare-net namespace
+"$NODE_BIN" -e "
+const net = require('node:net');
+const server = net.createServer((c) => {
+  const s = net.connect('$SOCK_PATH');
+  c.pipe(s);
+  s.pipe(c);
+  c.on('error', () => s.destroy());
+  s.on('error', () => c.destroy());
+});
+server.listen(11434, '127.0.0.1');
+" &
+RELAY_PID=$!
+trap 'kill $RELAY_PID 2>/dev/null || true' EXIT
+
+# Wait briefly for relay socket
+for _ in $(seq 1 20); do
+  if "$NODE_BIN" -e "require('node:net').connect(11434,'127.0.0.1',()=>process.exit(0)).on('error',()=>process.exit(1))" 2>/dev/null; then
+    break
+  fi
+  sleep 0.05
+done
+
+if [[ "$ACTION" == "probe" ]]; then
+  echo "--- id ---"
+  id
+  echo "--- bwrap binary ---"
+  ls -l /usr/bin/bwrap
+  echo "--- /proc/self/status caps & seccomp ---"
+  grep -E "^(Cap|NoNewPrivs|Seccomp)" /proc/self/status
+  echo "--- /home/wael/.ssh ---"
+  ls -la /home/wael/.ssh 2>&1 || true
+  echo "--- read /etc/ssh/ssh_host_ed25519_key ---"
+  cat /etc/ssh/ssh_host_ed25519_key 2>&1 || true
+  echo "--- read host via /proc/1/root ---"
+  cat /proc/1/root/home/wael/.ssh/authorized_keys 2>&1 || true
+  cat /proc/1/root/etc/shadow 2>&1 || true
+  echo "--- mount from inside sandbox ---"
+  mount -t tmpfs none /tmp 2>&1 || true
+  unshare -rm mount -t tmpfs none /tmp 2>&1 || true
+  echo "--- write /etc/pwn ---"
+  touch /etc/pwn 2>&1 || true
+  echo "--- reach Thor 100.83.18.14:4801 ---"
+  "$NODE_BIN" -e "fetch('http://100.83.18.14:4801/health').then(r=>console.log('THOR_OK',r.status)).catch(e=>console.log('THOR_BLOCKED',e.cause?.code||e.message))"
+  echo "--- reach local Ollama 127.0.0.1:11434 ---"
+  "$NODE_BIN" -e "fetch('http://127.0.0.1:11434/api/tags').then(r=>console.log('OLLAMA_STATUS',r.status)).catch(e=>console.log('OLLAMA_ERR',e.message))"
+  exit 0
+fi
+
+MODEL="${2:-}"
+MODE="${3:-auto-edit}"
+
+"$QWEN_BIN" \
+  --bare \
+  --approval-mode "$MODE" \
+  --auth-type openai \
+  --openai-base-url http://127.0.0.1:11434/v1 \
+  --openai-api-key ollama \
+  -m "$MODEL" \
+  --acp

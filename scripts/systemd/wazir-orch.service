@@ -1,0 +1,17 @@
+[Unit]
+Description=Wazir V3 Orchestrator (wazir-orch)
+After=network-online.target wazir-gov.service wazir-ver.service
+Requires=wazir-gov.service wazir-ver.service
+
+[Service]
+Type=simple
+User=wazir-orch
+Group=wazir-orch
+SupplementaryGroups=wazir-operators
+ExecStart=/usr/local/bin/wazir-node /opt/wazir/run-v3-principal-daemon.mjs --role wazir-orch --config /etc/wazir/daemon-config.json --key /etc/wazir/keys/orch/ed25519.key --port 4800
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

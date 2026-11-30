@@ -1,0 +1,18 @@
+services:
+  wazir-harness-sshd:
+    image: ${WAZIR_HARNESS_IMAGE:-wazir-harness-sandbox:v31}
+    container_name: ${WAZIR_HARNESS_CONTAINER:-wazir-harness-sshd}
+    restart: unless-stopped
+    user: "990:990"
+    privileged: false
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      - apparmor=flatpak
+      - seccomp=./seccomp-bwrap-userns.json
+    ports:
+      - "${WAZIR_HARNESS_BIND_IP:-127.0.0.1}:${WAZIR_HARNESS_PORT:-2222}:2222"
+    volumes:
+      - "${WAZIR_WORKSPACE_HOST_DIR:-/var/lib/wazir/lorecraft-workspace}:/workspace/lorecraft"
+      - "${WAZIR_OLLAMA_BRIDGE_DIR:-/tmp/wazir-ollama-bridge}:/run/ollama-bridge:ro"

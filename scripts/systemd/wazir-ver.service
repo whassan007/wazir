@@ -1,0 +1,17 @@
+[Unit]
+Description=Wazir V3 Verifier (wazir-ver)
+After=network-online.target wazir-gov.service wazir-rekor.service
+Requires=wazir-gov.service wazir-rekor.service
+
+[Service]
+Type=simple
+User=wazir-ver
+Group=wazir-ver
+SupplementaryGroups=wazir-operators
+ExecStart=/usr/local/bin/wazir-node /opt/wazir/run-v3-principal-daemon.mjs --role wazir-ver --config /etc/wazir/daemon-config.json --key /etc/wazir/keys/ver/ed25519.key --port 4802
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -240,8 +240,7 @@ export function renderMissionControl(s: MissionSnapshot, width: number, height: 
     );
   }
   if (s.fleetNodes?.length) {
-    lines.push(`  ${s.fleetNodes.map((n) => `${n.id} ${n.gpu ?? 'CPU'}`).join('|')}`);
-    lines.push('  models:shards:Health °C█Cap:Avail:RAM:GB');
+    lines.push(`  models:shards:Health °C█Cap:Avail:RAM:GB ${s.fleetNodes.map((n) => `${n.id} ${n.gpu ?? 'CPU'}`).join('|')}`);
   }
   if (!dense) lines.push('');
   lines.push(section('EXECUTION MONITOR'));
