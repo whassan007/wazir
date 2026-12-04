@@ -185,7 +185,7 @@ public struct AnalystAnswerDTO: Codable, Sendable {
 extension ControlPlaneClient {
     public func fetchSankey(lens: SankeyLens = .attempts, windowHours: Int = 24) async throws -> SankeyResultDTO {
         let url = try configuration.controlCenterURL(
-            pathSegments: ["sankey"],
+            pathSegments: ["intelligence", "sankey"],
             queryItems: [
                 URLQueryItem(name: "lens", value: lens.rawValue),
                 URLQueryItem(name: "windowHours", value: "\(windowHours)")
@@ -196,7 +196,7 @@ extension ControlPlaneClient {
     
     public func fetchAccounting(windowHours: Int = 24) async throws -> ExecutionAccountingDTO {
         let url = try configuration.controlCenterURL(
-            pathSegments: ["accounting"],
+            pathSegments: ["intelligence", "accounting"],
             queryItems: [URLQueryItem(name: "windowHours", value: "\(windowHours)")]
         )
         return try await performRequest(url: url, method: "GET", body: nil, requiresAuth: true, timeout: configuration.requestTimeout)
@@ -204,7 +204,7 @@ extension ControlPlaneClient {
     
     public func fetchAgentGraph(windowHours: Int = 24) async throws -> AgentGraphDTO {
         let url = try configuration.controlCenterURL(
-            pathSegments: ["agent-graph"],
+            pathSegments: ["intelligence", "agent-graph"],
             queryItems: [URLQueryItem(name: "windowHours", value: "\(windowHours)")]
         )
         return try await performRequest(url: url, method: "GET", body: nil, requiresAuth: true, timeout: configuration.requestTimeout)
@@ -212,7 +212,7 @@ extension ControlPlaneClient {
     
     public func fetchRunReplay(id: String) async throws -> ReplayTimelineDTO {
         let url = try configuration.controlCenterURL(
-            pathSegments: ["replay", id],
+            pathSegments: ["runs", id, "replay"],
             queryItems: []
         )
         return try await performRequest(url: url, method: "GET", body: nil, requiresAuth: true, timeout: configuration.requestTimeout)
@@ -246,5 +246,123 @@ extension ControlPlaneClient {
         )
         let body = try encoder.encode(["question": question])
         return try await performRequest(url: url, method: "POST", body: body, requiresAuth: true, timeout: configuration.requestTimeout)
+    }
+
+    public func fetchSetup() async throws -> SetupLoadResponse {
+        let url = try configuration.controlCenterURL(pathSegments: ["setup"])
+        return try await performRequest(url: url, method: "GET", body: nil, requiresAuth: true, timeout: configuration.requestTimeout)
+    }
+
+    public func extractSetup() async throws -> SetupMutationResponse {
+        let url = try configuration.controlCenterURL(pathSegments: ["setup", "extract"])
+        return try await performRequest(url: url, method: "POST", body: Data("{}".utf8), requiresAuth: true, timeout: configuration.requestTimeout)
+    }
+
+    public func saveSetup(_ profile: StudioSetupProfileDTO) async throws -> SetupMutationResponse {
+        let url = try configuration.controlCenterURL(pathSegments: ["setup", "save"])
+        let body = try encoder.encode(profile)
+        return try await performRequest(url: url, method: "POST", body: body, requiresAuth: true, timeout: configuration.requestTimeout)
+    }
+
+    public func verifySetup(_ profile: StudioSetupProfileDTO? = nil) async throws -> SetupMutationResponse {
+        let url = try configuration.controlCenterURL(pathSegments: ["setup", "verify"])
+        let body = try profile.map { try encoder.encode($0) } ?? Data("{}".utf8)
+        return try await performRequest(url: url, method: "POST", body: body, requiresAuth: true, timeout: 10)
+    }
+}
+
+public struct SetupProviderEntryDTO: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let name: String
+    public let category: String
+    public var enabled: Bool
+    public let detected: Bool
+    public let authConfigured: Bool
+    public let configPaths: [String]
+    public let binaryPath: String?
+    public let endpointUrl: String?
+    public let detectedModels: [String]
+    public let notes: [String]
+    public let verificationStatus: String
+    public let latencyMs: Double?
+    public let lastVerifiedAt: String?
+    public let error: String?
+}
+
+public struct SetupFleetNodeEntryDTO: Codable, Sendable, Identifiable, Equatable {
+    public let id: String
+    public let name: String
+    public let host: String?
+    public let endpointUrl: String
+    public let runtime: String
+    public let models: [String]
+    public var enabled: Bool
+    public let verificationStatus: String
+    public let latencyMs: Double?
+}
+
+public struct StudioSetupProfileDTO: Codable, Sendable, Equatable {
+    public let schemaVersion: Int
+    public var controlPlaneUrl: String
+    public var setupCompleted: Bool
+    public var savedAt: String
+    public var lastVerifiedAt: String?
+    public var providers: [SetupProviderEntryDTO]
+    public var fleetNodes: [SetupFleetNodeEntryDTO]
+}
+
+public struct SetupLoadResponse: Codable, Sendable {
+    public let exists: Bool
+    public let path: String
+    public let profile: StudioSetupProfileDTO?
+}
+
+public struct SetupMutationResponse: Codable, Sendable {
+    public let path: String
+    public let profile: StudioSetupProfileDTO
+    public let syncedMachines: Int?
+    public let syncedEndpoints: Int?
+}
+
+public struct StudioSnapshotCache: Codable, Sendable {
+    public let savedAt: Date
+    public let apiBaseURL: String
+    public let backendVersion: String?
+    public let overview: OverviewDTO?
+    public let sankey: SankeyResultDTO?
+    public let machines: [MachineDTO]
+    public let endpoints: [EndpointDTO]
+    public let models: [ModelInstanceDTO]
+    public let runs: [RunDTO]
+    public let accounting: ExecutionAccountingDTO?
+    public let recommendations: [OptimizationRecommendationDTO]
+    public let studioTemplates: [StudioTemplateDTO]
+
+    public init(
+        savedAt: Date,
+        apiBaseURL: String,
+        backendVersion: String?,
+        overview: OverviewDTO?,
+        sankey: SankeyResultDTO?,
+        machines: [MachineDTO],
+        endpoints: [EndpointDTO],
+        models: [ModelInstanceDTO],
+        runs: [RunDTO],
+        accounting: ExecutionAccountingDTO?,
+        recommendations: [OptimizationRecommendationDTO],
+        studioTemplates: [StudioTemplateDTO]
+    ) {
+        self.savedAt = savedAt
+        self.apiBaseURL = apiBaseURL
+        self.backendVersion = backendVersion
+        self.overview = overview
+        self.sankey = sankey
+        self.machines = machines
+        self.endpoints = endpoints
+        self.models = models
+        self.runs = runs
+        self.accounting = accounting
+        self.recommendations = recommendations
+        self.studioTemplates = studioTemplates
     }
 }

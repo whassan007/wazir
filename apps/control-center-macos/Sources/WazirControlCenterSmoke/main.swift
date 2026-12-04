@@ -91,6 +91,8 @@ struct WazirControlCenterSmoke {
             let acc = try await client.fetchAccounting()
             let templates = try await client.fetchStudioTemplates()
             print("SWIFT_STUDIO_ENDPOINTS_OK attempts=\(sankey.summary.totalAttempts) sankeyNodes=\(sankey.nodes.count) sankeyLinks=\(sankey.links.count) accountingRuns=\(acc.totalRuns) templates=\(templates.templates.count)")
+            let setup = try await client.fetchSetup()
+            print("SWIFT_SETUP_OK exists=\(setup.exists) providers=\(setup.profile?.providers.count ?? 0) fleetNodes=\(setup.profile?.fleetNodes.count ?? 0)")
         }
 
         if runTestEndpoint, let localEp = fleet.endpoints.first(where: { $0.machineId.contains("127.0.0.1") }) ?? fleet.endpoints.first {

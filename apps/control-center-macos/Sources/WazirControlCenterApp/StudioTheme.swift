@@ -1,28 +1,29 @@
 import SwiftUI
 
 struct StudioTheme {
-    static let canvasBg = Color(red: 1.0, green: 1.0, blue: 1.0)
-    static let panelBg = Color(red: 245/255, green: 245/255, blue: 245/255)
-    static let elevatedBg = Color(red: 255/255, green: 255/255, blue: 255/255)
-    static let borderSubtle = Color(red: 229/255, green: 229/255, blue: 229/255)
-    static let accentPrimary = Color(red: 0/255, green: 122/255, blue: 255/255)
-    static let accentCyan = Color(red: 0/255, green: 191/255, blue: 255/255)
-    static let statusHealthy = Color(red: 76/255, green: 175/255, blue: 87/255)
-    static let statusWarning = Color(red: 255/255, green: 152/255, blue: 0/255)
-    static let statusCritical = Color(red: 244/255, green: 67/255, blue: 54/255)
-    static let textPrimary = Color(red: 33/255, green: 33/255, blue: 33/255)
-    static let textSecondary = Color(red: 140/255, green: 140/255, blue: 140/255)
+    static let canvasBg = Color(red: 11/255, green: 15/255, blue: 23/255)
+    static let panelBg = Color(red: 18/255, green: 24/255, blue: 36/255)
+    static let elevatedBg = Color(red: 25/255, green: 34/255, blue: 51/255)
+    static let borderSubtle = Color.white.opacity(0.12)
+    static let accentPrimary = Color(red: 56/255, green: 189/255, blue: 248/255)
+    static let accentCyan = Color(red: 103/255, green: 232/255, blue: 249/255)
+    static let statusHealthy = Color(red: 34/255, green: 197/255, blue: 94/255)
+    static let statusWarning = Color(red: 245/255, green: 158/255, blue: 11/255)
+    static let statusCritical = Color(red: 239/255, green: 68/255, blue: 68/255)
+    static let statusInfo = Color(red: 96/255, green: 165/255, blue: 250/255)
+    static let textPrimary = Color(red: 248/255, green: 250/255, blue: 252/255)
+    static let textSecondary = Color(red: 148/255, green: 163/255, blue: 184/255)
 }
 
 extension View {
     func studioCard() -> some View {
         self
+            .padding(12)
             .background(StudioTheme.elevatedBg)
-            .cornerRadius(8)
+            .cornerRadius(10)
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 10)
                     .stroke(StudioTheme.borderSubtle, lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(0.05), radius: 4, x: 0, y: 2)
     }
 }

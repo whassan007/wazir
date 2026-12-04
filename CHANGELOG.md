@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.6.1 — 2026-12-03
+
+**Release**: `v0.6.1`
+**Theme**: Instant-Start Non-Blocking Studio, Setup & Local AI Provider Discovery (`~/.wazir/studio-setup.json`), and Live Execution Flow Fixes
+
+- **Instant-Start & Non-Blocking macOS Studio (`apps/control-center-macos/`)**:
+  - Fixed 404 endpoint paths in `StudioModels.swift` (`/intelligence/sankey`, `/intelligence/accounting`, `/intelligence/agent-graph`, `/runs/:id/replay`) that caused the startup loading loop.
+  - Added synchronous `< 20ms` snapshot hydration from `~/.wazir/studio-snapshot.json` and `~/.wazir/studio-setup.json` in `ControlCenterStore`, paired with 2-phase non-blocking background refresh.
+  - Added `SetupWorkspaceView.swift` for scanning, verifying, and saving non-secret configs from Gemini, Claude, Codex, Ollama, MLX, and Wazir.
+  - Redesigned `SankeyCanvasView.swift` and `StudioTheme.swift` with high-contrast dark-abyss styling, legible 4-column Sankey ribbons, KPI cards, and error/retry/setup fallback.
+- **Backend Setup & Intelligence Fixes (`@wazir/core`, `@wazir/api`)**:
+  - Added `SetupDiscoveryService` (`packages/core/src/controlCenter/setupDiscoveryService.ts`) and `/api/v1/control-center/setup*` routes (`GET /setup`, `POST /setup/extract`, `POST /setup/save`, `POST /setup/verify`).
+  - Fixed `ControlCenterIntelligenceEngine` status classification (`completed`/`succeeded`) and `0..1` `successRate`, plus `AdaptiveOptimizerService` string `estimatedImprovement`.
+
 ## v0.6.0 — 2026-12-03
 
 **Release**: `v0.6.0`

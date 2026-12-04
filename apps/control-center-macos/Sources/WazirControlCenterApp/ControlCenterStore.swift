@@ -17,6 +17,7 @@ final class ControlCenterStore {
         case studio
         case optimization
         case analyst
+        case setup
 
         var id: String { rawValue }
 
@@ -32,6 +33,7 @@ final class ControlCenterStore {
             case .studio: return "Workflow Studio"
             case .optimization: return "Optimization Lab"
             case .analyst: return "AI Analyst"
+            case .setup: return "Setup & Providers"
             }
         }
 
@@ -47,6 +49,7 @@ final class ControlCenterStore {
             case .studio: return "point.3.connected.trianglepath.dotted"
             case .optimization: return "wand.and.stars"
             case .analyst: return "sparkles"
+            case .setup: return "slider.horizontal.3"
             }
         }
     }
@@ -150,6 +153,19 @@ final class ControlCenterStore {
     var inspectorTitle: String = "Inspector"
     var inspectorJSON: String = "Select any node, flow, machine, or run to inspect."
     var isCommandPalettePresented: Bool = false
+    var isInspectorVisible: Bool = false
+
+    // Setup & Cache State
+    var sankeyState: SectionLoadState = .idle
+    var setupState: SectionLoadState = .idle
+    var setupProfile: StudioSetupProfileDTO?
+    var setupFilePath: String = "~/.wazir/studio-setup.json"
+    var setupStatusMessage: String?
+    var isSyncingBackground: Bool = false
+    var isExtractingSetup: Bool = false
+    var isVerifyingSetup: Bool = false
+    var isSavingSetup: Bool = false
+    var loadedFromCacheAt: Date?
 
     var apiBaseURL: String = ControlPlaneConfiguration.defaultLocalBaseURLString + ControlPlaneConfiguration.controlCenterPathPrefix
     var backendVersion: String?
@@ -183,15 +199,75 @@ final class ControlCenterStore {
         self.logFileURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".wazir/logs", isDirectory: true)
             .appendingPathComponent("control-center-macos.log", isDirectory: false)
+        hydrateFromLocalCache()
+    }
+
+    private func hydrateFromLocalCache() {
+        let t0 = Date()
+        let wazirDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".wazir", isDirectory: true)
+        let setupURL = wazirDir.appendingPathComponent("studio-setup.json")
+        let snapshotURL = wazirDir.appendingPathComponent("studio-snapshot.json")
+        let decoder = ControlPlaneJSON.makeDecoder()
+
+        if let setupData = try? Data(contentsOf: setupURL),
+           let profile = try? decoder.decode(StudioSetupProfileDTO.self, from: setupData) {
+            self.setupProfile = profile
+            self.setupState = .loaded
+        }
+
+        if let snapData = try? Data(contentsOf: snapshotURL),
+           let snap = try? decoder.decode(StudioSnapshotCache.self, from: snapData) {
+            self.overview = snap.overview
+            self.sankey = snap.sankey
+            self.machines = snap.machines
+            self.endpoints = snap.endpoints
+            self.models = snap.models
+            self.runs = snap.runs
+            self.accounting = snap.accounting
+            self.recommendations = snap.recommendations
+            self.studioTemplates = snap.studioTemplates
+            if let v = snap.backendVersion { self.backendVersion = v }
+            self.loadedFromCacheAt = snap.savedAt
+            if snap.sankey != nil { self.sankeyState = .loaded }
+            if snap.overview != nil { self.overviewState = .loaded }
+            let ms = Int(Date().timeIntervalSince(t0) * 1000)
+            writeLog("Hydrated from local snapshot in \(ms)ms")
+        }
+    }
+
+    private func saveSnapshotToDisk() {
+        let wazirDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".wazir", isDirectory: true)
+        try? FileManager.default.createDirectory(at: wazirDir, withIntermediateDirectories: true)
+        let snapshotURL = wazirDir.appendingPathComponent("studio-snapshot.json")
+        let snap = StudioSnapshotCache(
+            savedAt: Date(),
+            apiBaseURL: apiBaseURL,
+            backendVersion: backendVersion,
+            overview: overview,
+            sankey: sankey,
+            machines: machines,
+            endpoints: endpoints,
+            models: models,
+            runs: Array(runs.prefix(100)),
+            accounting: accounting,
+            recommendations: recommendations,
+            studioTemplates: studioTemplates
+        )
+        if let data = try? ControlPlaneJSON.makeEncoder().encode(snap) {
+            try? data.write(to: snapshotURL, options: .atomic)
+        }
     }
 
     func start() async {
         guard !started else { return }
         started = true
         writeLog("App launched build=\(appBuildIdentifier)")
-        await connectAndLoad()
-        await loadSankey()
-        await loadStudioData()
+        async let phase1Connect: Void = connectAndLoad()
+        async let phase1Sankey: Void = loadSankey()
+        _ = await (phase1Connect, phase1Sankey)
+        Task { [weak self] in
+            await self?.loadStudioData()
+        }
     }
 
     func retry() {
@@ -557,17 +633,91 @@ final class ControlCenterStore {
     }
 
     func refresh() async {
-        await connectAndLoad()
-        await loadSankey()
-        await loadStudioData()
+        async let c: Void = connectAndLoad()
+        async let s: Void = loadSankey()
+        async let d: Void = loadStudioData()
+        _ = await (c, s, d)
     }
 
     func loadSankey() async {
+        if sankey == nil { sankeyState = .loading }
+        isSyncingBackground = true
+        defer { isSyncingBackground = false }
         do {
             sankey = try await client?.fetchSankey(lens: selectedLens, windowHours: selectedWindowHours)
+            sankeyState = .loaded
+            saveSnapshotToDisk()
         } catch {
+            sankeyState = .failed(error.localizedDescription)
             writeLog("loadSankey failed: \(error.localizedDescription)")
         }
+    }
+
+    func extractLocalSetup() async {
+        isExtractingSetup = true
+        setupStatusMessage = nil
+        defer { isExtractingSetup = false }
+        do {
+            let res = try await client?.extractSetup()
+            if let res {
+                setupProfile = res.profile
+                setupFilePath = res.path
+                setupState = .loaded
+                setupStatusMessage = "Scanned \(res.profile.providers.filter(\.detected).count) providers and \(res.profile.fleetNodes.count) fleet nodes."
+            }
+        } catch {
+            setupStatusMessage = "Scan failed: \(error.localizedDescription)"
+        }
+    }
+
+    func verifySetup() async {
+        isVerifyingSetup = true
+        setupStatusMessage = nil
+        defer { isVerifyingSetup = false }
+        do {
+            let res = try await client?.verifySetup(setupProfile)
+            if let res {
+                setupProfile = res.profile
+                setupFilePath = res.path
+                setupState = .loaded
+                let okCount = res.profile.fleetNodes.filter { $0.verificationStatus == "verified" }.count
+                setupStatusMessage = "Verified \(okCount)/\(res.profile.fleetNodes.count) fleet nodes."
+            }
+        } catch {
+            setupStatusMessage = "Verify failed: \(error.localizedDescription)"
+        }
+    }
+
+    func saveSetup() async {
+        guard let profile = setupProfile else { return }
+        isSavingSetup = true
+        setupStatusMessage = nil
+        defer { isSavingSetup = false }
+        do {
+            let res = try await client?.saveSetup(profile)
+            if let res {
+                setupProfile = res.profile
+                setupFilePath = res.path
+                setupState = .loaded
+                setupStatusMessage = "Saved to \(res.path) (synced \(res.syncedMachines ?? 0) machines)."
+            }
+        } catch {
+            setupStatusMessage = "Save failed: \(error.localizedDescription)"
+        }
+    }
+
+    func toggleProvider(id: String) {
+        guard var profile = setupProfile,
+              let idx = profile.providers.firstIndex(where: { $0.id == id }) else { return }
+        profile.providers[idx].enabled.toggle()
+        setupProfile = profile
+    }
+
+    func toggleFleetNode(id: String) {
+        guard var profile = setupProfile,
+              let idx = profile.fleetNodes.firstIndex(where: { $0.id == id }) else { return }
+        profile.fleetNodes[idx].enabled.toggle()
+        setupProfile = profile
     }
 
     func loadStudioData() async {
@@ -626,6 +776,7 @@ final class ControlCenterStore {
 
     func inspect<T: Encodable>(title: String, value: T) {
         inspectorTitle = title
+        isInspectorVisible = true
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? enc.encode(value), let str = String(data: data, encoding: .utf8) {

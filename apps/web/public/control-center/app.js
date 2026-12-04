@@ -1,7 +1,7 @@
 import { renderSankeyView } from '/control-center/viz-sankey.js';
 import { renderUniverseView } from '/control-center/viz-universe.js';
 import { renderOperationsView, renderRunsReplayView, renderAgentGraphView } from '/control-center/views-operations.js';
-import { renderFleetView, renderModelsView, renderEndpointsView, renderContextView, renderAdaptersView, renderAnalyticsView, renderOptimizationView, renderAnalystView, renderReportsView } from '/control-center/views-observatories.js';
+import { renderFleetView, renderModelsView, renderEndpointsView, renderContextView, renderAdaptersView, renderAnalyticsView, renderOptimizationView, renderAnalystView, renderReportsView, renderSetupView } from '/control-center/views-observatories.js';
 import { renderWorkflowStudioView } from '/control-center/views-studio.js';
 
 const rail = [
@@ -19,7 +19,8 @@ const rail = [
   'analytics',
   'optimization',
   'analyst',
-  'reports'
+  'reports',
+  'setup'
 ];
 
 let currentView = 'intelligence';
@@ -41,7 +42,8 @@ const views = {
   analytics: renderAnalyticsView,
   optimization: renderOptimizationView,
   analyst: renderAnalystView,
-  reports: renderReportsView
+  reports: renderReportsView,
+  setup: renderSetupView
 };
 
 function api(path, opts = {}) {

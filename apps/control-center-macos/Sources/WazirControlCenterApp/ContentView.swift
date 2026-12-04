@@ -34,10 +34,14 @@ struct ContentView: View {
                     OptimizationLabView(store: store)
                 case .analyst:
                     AiAnalystView(store: store)
+                case .setup:
+                    SetupWorkspaceView(store: store)
                 }
                 
-                InspectorDrawerView(store: store)
-                    .frame(minWidth: 260, idealWidth: 320, maxWidth: 400)
+                if store.isInspectorVisible {
+                    InspectorDrawerView(store: store)
+                        .frame(minWidth: 260, idealWidth: 320, maxWidth: 400)
+                }
             }
         }
         .navigationTitle("Control Center")
@@ -71,6 +75,15 @@ struct ContentView: View {
             }
             
             ToolbarItemGroup(placement: .primaryAction) {
+                if store.isSyncingBackground {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+
+                Button("Setup") {
+                    store.selectedNavigationItem = .setup
+                }
+
                 Button("Command Palette") {
                     store.isCommandPalettePresented = true
                 }
@@ -82,6 +95,12 @@ struct ContentView: View {
                     }
                 }
                 .keyboardShortcut("r", modifiers: [.command])
+
+                Button {
+                    store.isInspectorVisible.toggle()
+                } label: {
+                    Image(systemName: "sidebar.right")
+                }
             }
         }
         .sheet(isPresented: $store.isCommandPalettePresented) {

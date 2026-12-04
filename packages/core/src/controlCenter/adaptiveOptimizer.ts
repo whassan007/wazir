@@ -7,11 +7,7 @@ export interface OptimizationRecommendation {
   currentConfig: Record<string, any>;
   proposedConfig: Record<string, any>;
   evidenceCount: number;
-  estimatedImprovement: {
-    performance?: number;
-    cost?: number;
-    reliability?: number;
-  };
+  estimatedImprovement: string;
   confidence: number;
   risks: string[];
   rollbackProcedure: string;
@@ -73,10 +69,7 @@ export class AdaptiveOptimizerService {
             chunkingStrategy: 'token-based'
           },
           evidenceCount: modelRecords.length,
-          estimatedImprovement: {
-            performance: 0.3,
-            cost: 0.2
-          },
+          estimatedImprovement: '~30% faster execution, ~20% lower token cost',
           confidence: 0.85,
           risks: ['Potential loss of context information', 'Model accuracy degradation'],
           rollbackProcedure: 'Revert to original context size and disable chunking'
@@ -120,10 +113,7 @@ export class AdaptiveOptimizerService {
             endpointPriority: 'local-first'
           },
           evidenceCount: endpointRecords.length,
-          estimatedImprovement: {
-            performance: 0.6,
-            reliability: 0.4
-          },
+          estimatedImprovement: '~40–60% latency reduction and higher reliability',
           confidence: 0.9,
           risks: ['Potential routing complexity', 'Increased local load'],
           rollbackProcedure: 'Revert to original routing strategy and disable local priority'
@@ -166,10 +156,7 @@ export class AdaptiveOptimizerService {
             fallbackStrategy: 'load-balanced'
           },
           evidenceCount: endpointRecords.length,
-          estimatedImprovement: {
-            reliability: 0.7,
-            performance: 0.3
-          },
+          estimatedImprovement: '~70% higher reliability, ~30% faster recovery',
           confidence: 0.88,
           risks: ['Potential service unavailability', 'Increased latency during fallback'],
           rollbackProcedure: 'Disable circuit breaker and revert to normal routing'
@@ -198,9 +185,7 @@ export class AdaptiveOptimizerService {
           costOptimization: true
         },
         evidenceCount: records.length,
-        estimatedImprovement: {
-          cost: 0.5
-        },
+        estimatedImprovement: '~50% hosted cost reduction via local routing',
         confidence: 0.92,
         risks: ['Potential performance degradation', 'Resource allocation issues'],
         rollbackProcedure: 'Revert to original workload distribution strategy'
@@ -248,10 +233,7 @@ export class AdaptiveOptimizerService {
           workloadRedistribution: true
         },
         evidenceCount: totalRuns,
-        estimatedImprovement: {
-          performance: 0.4,
-          reliability: 0.3
-        },
+        estimatedImprovement: '~40% throughput gain across idle local nodes',
         confidence: 0.87,
         risks: ['Potential migration complexity', 'Temporary performance impact'],
         rollbackProcedure: 'Revert to original workload distribution and disable rebalancing'

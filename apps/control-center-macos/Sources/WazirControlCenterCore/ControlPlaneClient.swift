@@ -226,8 +226,11 @@ public actor ControlPlaneClient {
         return try await performRequest(url: url, method: "POST", body: body, requiresAuth: true, timeout: configuration.discoveryTimeout)
     }
 
-    public func fetchRuns() async throws -> RunsResponse {
-        let url = try configuration.controlCenterURL(pathSegments: ["runs"])
+    public func fetchRuns(limit: Int = 100) async throws -> RunsResponse {
+        let url = try configuration.controlCenterURL(
+            pathSegments: ["runs"],
+            queryItems: [URLQueryItem(name: "limit", value: "\(limit)")]
+        )
         return try await performRequest(url: url, method: "GET", body: nil as Data?, requiresAuth: true, timeout: configuration.requestTimeout)
     }
 

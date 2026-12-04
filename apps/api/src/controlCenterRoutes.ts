@@ -11,6 +11,7 @@ import {
   MissionControlEngine,
   PATTERN_CATALOG,
   ReportingService,
+  SetupDiscoveryService,
   buildTopologyGraph,
   type ControlCenterService,
   type ReportFormat,
@@ -108,8 +109,10 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
   // GET /api/v1/control-center/runs
   app.get('/api/v1/control-center/runs', requireViewer, async (req: Request, res: Response) => {
     try {
-      const runs = await options.service.listRuns();
-      res.json({ runs });
+      const allRuns = await options.service.listRuns();
+      const rawLimit = Number(req.query.limit ?? 100);
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(1000, Math.floor(rawLimit)) : 100;
+      res.json({ runs: allRuns.slice(0, limit), total: allRuns.length });
     } catch (error) {
       res.status(500).json({ error: 'Failed to fetch runs' });
     }
@@ -357,6 +360,38 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
   });
 
   const intelligenceEngine = new ControlCenterIntelligenceEngine(options.service.store);
+  const setupSvc = new SetupDiscoveryService();
+
+  app.get('/api/v1/control-center/setup', requireViewer, (_req: Request, res: Response) => {
+    res.json(setupSvc.loadSavedSetup());
+  });
+
+  app.post('/api/v1/control-center/setup/extract', options.auth.requireOperator, (req: Request, res: Response) => {
+    const controlPlaneUrl = typeof req.body?.controlPlaneUrl === 'string' && req.body.controlPlaneUrl.trim()
+      ? req.body.controlPlaneUrl.trim()
+      : 'http://127.0.0.1:4800';
+    const profile = setupSvc.extractLocalSetup(controlPlaneUrl);
+    res.json({ path: setupSvc.setupFilePath, profile });
+  });
+
+  app.post('/api/v1/control-center/setup/save', options.auth.requireOperator, (req: Request, res: Response) => {
+    const profile = req.body?.profile ?? req.body;
+    if (!profile || !Array.isArray(profile.providers)) {
+      res.status(400).json({ error: 'Valid setup profile is required' });
+      return;
+    }
+    res.json(setupSvc.saveSetup(profile, options.service.store));
+  });
+
+  app.post('/api/v1/control-center/setup/verify', options.auth.requireOperator, async (req: Request, res: Response) => {
+    try {
+      const profileInput = req.body?.profile ?? (req.body?.providers ? req.body : undefined);
+      const profile = await setupSvc.verifySetup(profileInput, 1500);
+      res.json({ path: setupSvc.setupFilePath, profile });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Setup verification failed' });
+    }
+  });
 
   app.get('/api/v1/control-center/intelligence/sankey', requireViewer, (req: Request, res: Response) => {
     const lens = (typeof req.query.lens === 'string' ? req.query.lens : 'attempts') as SankeyLens;

@@ -273,3 +273,66 @@ export async function renderReportsView(container, ctx) {
     renderReportsView(container, ctx);
   }
 }
+
+export async function renderSetupView(container, ctx) {
+  container.innerHTML = `<div class="chart-card"><h2>Setup &amp; Local AI Providers</h2><p>Loading saved setup...</p></div>`;
+  const data = await ctx.api('/api/v1/control-center/setup');
+  let profile = data.profile;
+  const draw = () => {
+    const providers = profile?.providers || [];
+    const nodes = profile?.fleetNodes || [];
+    container.innerHTML = `
+      <div class="chart-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <div>
+            <h2 style="margin:0;">Setup &amp; Local AI Providers</h2>
+            <p style="margin:4px 0 0;color:var(--text-secondary);">Saved at <code>${data.path}</code></p>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button id="cc-setup-extract" class="btn">Scan Local AI Tools</button>
+            <button id="cc-setup-verify" class="btn">Verify All</button>
+            <button id="cc-setup-save" class="btn btn-primary">Save Setup</button>
+          </div>
+        </div>
+        <div id="cc-setup-msg" style="margin-top:8px;color:var(--accent-cyan);"></div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:12px;">
+        ${providers.map(p => `
+          <div class="chart-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong>${p.name}</strong>
+              <span class="pill">${p.verificationStatus}</span>
+            </div>
+            <div style="font-size:12px;color:var(--text-secondary);margin-top:6px;">
+              ${p.authConfigured ? 'Auth Configured · ' : ''}${(p.detectedModels || []).slice(0, 3).join(', ') || 'No models'}
+            </div>
+          </div>
+        `).join('')}
+      </div>
+      <div class="chart-card" style="margin-top:12px;">
+        <h3 style="margin-top:0;">Fleet Nodes (${nodes.length})</h3>
+        <div class="table-grid">
+          ${nodes.map(n => `<div><strong>${n.name}</strong> (${n.runtime}) — ${n.endpointUrl} · <span class="pill">${n.verificationStatus}</span></div>`).join('')}
+        </div>
+      </div>
+    `;
+    container.querySelector('#cc-setup-extract')?.addEventListener('click', async () => {
+      const res = await ctx.api('/api/v1/control-center/setup/extract', { method: 'POST', body: '{}' });
+      profile = res.profile;
+      draw();
+    });
+    container.querySelector('#cc-setup-verify')?.addEventListener('click', async () => {
+      const res = await ctx.api('/api/v1/control-center/setup/verify', { method: 'POST', body: JSON.stringify({ profile }) });
+      profile = res.profile;
+      draw();
+    });
+    container.querySelector('#cc-setup-save')?.addEventListener('click', async () => {
+      const res = await ctx.api('/api/v1/control-center/setup/save', { method: 'POST', body: JSON.stringify({ profile }) });
+      profile = res.profile;
+      draw();
+      const msg = container.querySelector('#cc-setup-msg');
+      if (msg) msg.textContent = `Saved to ${res.path}`;
+    });
+  };
+  draw();
+}

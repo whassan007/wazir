@@ -110,6 +110,14 @@ export interface StudioGraphValidation {
   topologicalOrder: string[];
 }
 
+function isSuccessStatus(status?: string | null): boolean {
+  return ['succeeded', 'completed', 'ok', 'passed'].includes((status || '').toLowerCase());
+}
+
+function isFailureStatus(status?: string | null): boolean {
+  return ['failed', 'error', 'timeout', 'cancelled'].includes((status || '').toLowerCase());
+}
+
 export class ControlCenterIntelligenceEngine {
   constructor(private store: ControlCenterStore) {}
 
@@ -132,7 +140,7 @@ export class ControlCenterIntelligenceEngine {
       runs = runs.filter(run => run.machine_id === filters.machineId);
     }
     if (filters.model) {
-      runs = runs.filter(run => run.model_id || 'unknown' === filters.model);
+      runs = runs.filter(run => (run.model_id || 'unknown') === filters.model);
     }
     if (filters.status) {
       runs = runs.filter(run => run.status === filters.status);
@@ -148,7 +156,7 @@ export class ControlCenterIntelligenceEngine {
 
     for (const run of runs) {
       totalAttempts++;
-      if (run.status === 'succeeded') succeeded++;
+      if (isSuccessStatus(run.status)) succeeded++;
       else failed++;
 
       const sourceId = `src:${run.pattern || 'orchestrator'}`;
@@ -160,22 +168,22 @@ export class ControlCenterIntelligenceEngine {
       totalTokens += (run.input_tokens || 0) + (run.output_tokens || 0);
 
       // Add nodes
-      this.addNode(nodes, sourceId, 'source', 0, run.pattern || 'orchestrator', value, run.status === 'succeeded' ? 1 : 0, run.status === 'failed' ? 1 : 0, run.input_tokens || 0);
-      this.addNode(nodes, machineId, 'machine', 1, run.machine_id, value, run.status === 'succeeded' ? 1 : 0, run.status === 'failed' ? 1 : 0, run.input_tokens || 0);
-      this.addNode(nodes, modelId, 'model', 2, run.model_id || 'unknown', value, run.status === 'succeeded' ? 1 : 0, run.status === 'failed' ? 1 : 0, run.input_tokens || 0);
-      this.addNode(nodes, outcomeId, 'outcome', 3, run.status, value, run.status === 'succeeded' ? 1 : 0, run.status === 'failed' ? 1 : 0, run.input_tokens || 0);
+      this.addNode(nodes, sourceId, 'source', 0, run.pattern || 'orchestrator', value, isSuccessStatus(run.status) ? 1 : 0, isFailureStatus(run.status) ? 1 : 0, run.input_tokens || 0);
+      this.addNode(nodes, machineId, 'machine', 1, run.machine_id, value, isSuccessStatus(run.status) ? 1 : 0, isFailureStatus(run.status) ? 1 : 0, run.input_tokens || 0);
+      this.addNode(nodes, modelId, 'model', 2, run.model_id || 'unknown', value, isSuccessStatus(run.status) ? 1 : 0, isFailureStatus(run.status) ? 1 : 0, run.input_tokens || 0);
+      this.addNode(nodes, outcomeId, 'outcome', 3, run.status, value, isSuccessStatus(run.status) ? 1 : 0, isFailureStatus(run.status) ? 1 : 0, run.input_tokens || 0);
 
       // Add links
       const linkKey1 = `${sourceId}->${machineId}`;
       const linkKey2 = `${machineId}->${modelId}`;
       const linkKey3 = `${modelId}->${outcomeId}`;
 
-      this.addLink(links, linkKey1, sourceId, machineId, value, 1, run.input_tokens || 0, run.duration_ms || 0, run.status === 'failed' ? 1 : 0);
-      this.addLink(links, linkKey2, machineId, modelId, value, 1, run.input_tokens || 0, run.duration_ms || 0, run.status === 'failed' ? 1 : 0);
-      this.addLink(links, linkKey3, modelId, outcomeId, value, 1, run.input_tokens || 0, run.duration_ms || 0, run.status === 'failed' ? 1 : 0);
+      this.addLink(links, linkKey1, sourceId, machineId, value, 1, run.input_tokens || 0, run.duration_ms || 0, isFailureStatus(run.status) ? 1 : 0);
+      this.addLink(links, linkKey2, machineId, modelId, value, 1, run.input_tokens || 0, run.duration_ms || 0, isFailureStatus(run.status) ? 1 : 0);
+      this.addLink(links, linkKey3, modelId, outcomeId, value, 1, run.input_tokens || 0, run.duration_ms || 0, isFailureStatus(run.status) ? 1 : 0);
     }
 
-    const successRate = totalAttempts > 0 ? (succeeded / totalAttempts) * 100 : 0;
+    const successRate = totalAttempts > 0 ? succeeded / totalAttempts : 0;
 
     // Determine efficiency insight
     let efficiencyInsight = '';
@@ -183,7 +191,7 @@ export class ControlCenterIntelligenceEngine {
     const modelSuccesses = new Map<string, number>();
 
     for (const run of runs) {
-      if (run.status === 'succeeded') {
+      if (isSuccessStatus(run.status)) {
         machineSuccesses.set(run.machine_id, (machineSuccesses.get(run.machine_id) || 0) + 1);
         modelSuccesses.set(run.model_id || 'unknown', (modelSuccesses.get(run.model_id || 'unknown') || 0) + 1);
       }
@@ -205,7 +213,7 @@ export class ControlCenterIntelligenceEngine {
 
       const highFailureModels = [...modelSuccesses.entries()]
         .filter(([_, count]) => {
-          const total = runs.filter(r => r.model_id || 'unknown' === _).length;
+          const total = runs.filter(r => (r.model_id || 'unknown') === _).length;
           return total > 0 && (total - count) / total > 0.5; // More than 50% failures
         })
         .map(([id, _]) => id);
@@ -238,7 +246,7 @@ export class ControlCenterIntelligenceEngine {
       case 'tokens': return Math.max(1, (run.input_tokens || 0) + (run.output_tokens || 0));
       case 'latency': return Math.max(1, run.duration_ms ?? 1);
       case 'cost': return Math.max(0.0001, run.cost_usd ?? 0.0001);
-      case 'failures': return run.status === 'failed' ? 1 : 0.05;
+      case 'failures': return isFailureStatus(run.status) ? 1 : 0.05;
       case 'context_pressure': return Math.max(1, run.input_tokens ?? 1);
       default: return 1;
     }
@@ -321,8 +329,8 @@ export class ControlCenterIntelligenceEngine {
     const summary: ExecutionAccountingSummary = {
       windowHours,
       totalRuns: runs.length,
-      succeededRuns: runs.filter(r => r.status === 'succeeded').length,
-      failedRuns: runs.filter(r => r.status === 'failed').length,
+      succeededRuns: runs.filter(r => isSuccessStatus(r.status)).length,
+      failedRuns: runs.filter(r => isFailureStatus(r.status)).length,
       totalTokens: 0,
       promptTokens: 0,
       completionTokens: 0,
@@ -351,7 +359,7 @@ export class ControlCenterIntelligenceEngine {
         }
         const machine = machineTotals.get(machineId)!;
         machine.runs++;
-        if (run.status === 'succeeded') machine.succeeded++;
+        if (isSuccessStatus(run.status)) machine.succeeded++;
         else machine.failed++;
         machine.tokens += (run.input_tokens || 0) + (run.output_tokens || 0);
         machine.latencySum += run.duration_ms || 0;
@@ -363,7 +371,7 @@ export class ControlCenterIntelligenceEngine {
         }
         const modelTotal = modelTotals.get(model)!;
         modelTotal.runs++;
-        if (run.status === 'succeeded') modelTotal.succeeded++;
+        if (isSuccessStatus(run.status)) modelTotal.succeeded++;
         else modelTotal.failed++;
         modelTotal.tokens += (run.input_tokens || 0) + (run.output_tokens || 0);
         modelTotal.latencySum += run.duration_ms || 0;
@@ -419,7 +427,7 @@ export class ControlCenterIntelligenceEngine {
       }
       const agentNode = nodes.get(agentId)!;
       agentNode.runs++;
-      if (run.status === 'succeeded') agentNode.successRate += 1;
+      if (isSuccessStatus(run.status)) agentNode.successRate += 1;
       agentNode.status = run.status;
 
       if (!nodes.has(machineId)) {
@@ -427,7 +435,7 @@ export class ControlCenterIntelligenceEngine {
       }
       const machineNode = nodes.get(machineId)!;
       machineNode.runs++;
-      if (run.status === 'succeeded') machineNode.successRate += 1;
+      if (isSuccessStatus(run.status)) machineNode.successRate += 1;
       machineNode.status = run.status;
 
       if (!nodes.has(modelId)) {
@@ -435,7 +443,7 @@ export class ControlCenterIntelligenceEngine {
       }
       const modelNode = nodes.get(modelId)!;
       modelNode.runs++;
-      if (run.status === 'succeeded') modelNode.successRate += 1;
+      if (isSuccessStatus(run.status)) modelNode.successRate += 1;
       modelNode.status = run.status;
 
       // Add edges
