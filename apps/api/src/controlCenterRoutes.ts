@@ -8,6 +8,7 @@ import {
   ContextObservatoryService,
   ControlCenterIntelligenceEngine,
   EXECUTION_PATTERNS,
+  IntelligenceV7Service,
   MissionControlEngine,
   PATTERN_CATALOG,
   ReportingService,
@@ -116,6 +117,14 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
     } catch (error) {
       res.status(500).json({ error: 'Failed to fetch runs' });
     }
+  });
+
+  // GET /api/v1/control-center/runs/investigation (must precede /runs/:id)
+  app.get('/api/v1/control-center/runs/investigation', requireViewer, (req: Request, res: Response) => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const limit = Number(req.query.limit ?? 100) || 100;
+    res.json(v7Svc.getRunsInvestigation({ projectId, status, limit }));
   });
 
   // GET /api/v1/control-center/runs/:id
@@ -338,6 +347,51 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
     res.json({ recommendations: optimizerSvc.analyze(records) });
   });
 
+  app.post('/api/v1/control-center/optimization/analyze', requireViewer, (req: Request, res: Response) => {
+    const goal = typeof req.body?.goal === 'string' ? req.body.goal : 'balanced';
+    const records = options.service.store.listPerformanceHistory(500);
+    const base = optimizerSvc.analyze(records);
+    const candidates = base.map(r => ({
+      id: r.id,
+      title: r.title,
+      category: r.category,
+      sampleSize: r.evidenceCount,
+      evidenceStatus: r.evidenceCount >= 10 ? 'measured' : 'experiment_recommended',
+      baselineMetric: JSON.stringify(r.currentConfig),
+      candidateAction: JSON.stringify(r.proposedConfig),
+      confidence: r.confidence,
+      risks: r.risks,
+      rollbackProcedure: r.rollbackProcedure,
+      lifecycleState: 'proposed',
+    }));
+    const fleet = v7Svc.identity.getCanonicalFleet();
+    const paretoPoints = fleet.machines
+      .filter(m => m.totalRuns > 0)
+      .map(m => ({
+        label: m.name,
+        avgLatencyMs: m.avgTps ? Math.round(1000 / Math.max(1, m.avgTps)) : 120,
+        successRate: m.successRate ?? 0,
+        costUsd: 0,
+        isCandidate: false,
+      }));
+    res.json({
+      goal,
+      mandatoryGates: ['Security', 'Correctness', 'Policy Compliance', 'Independent Verification'],
+      candidates,
+      paretoPoints,
+    });
+  });
+
+  app.post('/api/v1/control-center/optimization/action', options.auth.requireOperator, (req: Request, res: Response) => {
+    const id = typeof req.body?.id === 'string' ? req.body.id : '';
+    const action = typeof req.body?.action === 'string' ? req.body.action : 'approved';
+    if (!id) {
+      res.status(400).json({ error: 'id is required' });
+      return;
+    }
+    res.json({ id, lifecycleState: action, updatedAt: new Date().toISOString() });
+  });
+
   app.post('/api/v1/control-center/analyst/ask', requireViewer, (req: Request, res: Response) => {
     const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
     if (!question) {
@@ -360,6 +414,54 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
   });
 
   const intelligenceEngine = new ControlCenterIntelligenceEngine(options.service.store);
+  const v7Svc = new IntelligenceV7Service(options.service.store);
+
+  app.get('/api/v1/control-center/intelligence/executive-overview', requireViewer, (req: Request, res: Response) => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    const windowHours = Number(req.query.windowHours ?? 0) || 0;
+    res.json(v7Svc.getExecutiveOverview({ projectId, windowHours }));
+  });
+
+  app.get('/api/v1/control-center/intelligence/canonical-fleet', requireViewer, (_req: Request, res: Response) => {
+    res.json(v7Svc.identity.getCanonicalFleet());
+  });
+
+  app.get('/api/v1/control-center/intelligence/data-quality', requireViewer, (_req: Request, res: Response) => {
+    res.json(v7Svc.identity.getDataQualityReport());
+  });
+
+  app.get('/api/v1/control-center/intelligence/model-catalog', requireViewer, (_req: Request, res: Response) => {
+    res.json(v7Svc.modelCatalog.buildCatalog());
+  });
+
+  app.get('/api/v1/control-center/intelligence/model-fit/:machineId', requireViewer, (req: Request, res: Response) => {
+    const { models } = v7Svc.modelCatalog.buildCatalog();
+    res.json({ machineId: String(req.params.machineId), results: v7Svc.identity.evaluateModelFit(String(req.params.machineId), models) });
+  });
+
+  app.get('/api/v1/control-center/intelligence/endpoint-observatory', requireViewer, (_req: Request, res: Response) => {
+    res.json(v7Svc.endpointObservatory.listObservatory());
+  });
+
+  app.post('/api/v1/control-center/endpoints/test-all', options.auth.requireOperator, async (_req: Request, res: Response) => {
+    try {
+      res.json(await v7Svc.endpointObservatory.testAllEndpoints(1500));
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Endpoint test-all failed' });
+    }
+  });
+
+  app.post('/api/v1/control-center/studio/generate', options.auth.requireOperator, (req: Request, res: Response) => {
+    const objective = typeof req.body?.objective === 'string' ? req.body.objective : 'Execute distributed workflow';
+    const orchestrator = typeof req.body?.orchestrator === 'string' ? req.body.orchestrator : undefined;
+    const pattern = typeof req.body?.pattern === 'string' ? req.body.pattern : undefined;
+    res.json(v7Svc.generateWorkflowFromPrompt(objective, { orchestrator, pattern }));
+  });
+
+  app.get('/api/v1/control-center/analyst/briefing', requireViewer, (req: Request, res: Response) => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+    res.json(analystSvc.getDefaultBriefing(projectId));
+  });
   const setupSvc = new SetupDiscoveryService();
 
   app.get('/api/v1/control-center/setup', requireViewer, (_req: Request, res: Response) => {
@@ -394,12 +496,14 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
   });
 
   app.get('/api/v1/control-center/intelligence/sankey', requireViewer, (req: Request, res: Response) => {
-    const lens = (typeof req.query.lens === 'string' ? req.query.lens : 'attempts') as SankeyLens;
-    const windowHours = Number(req.query.windowHours ?? 24) || 24;
-    const machineId = typeof req.query.machineId === 'string' ? req.query.machineId : undefined;
-    const model = typeof req.query.model === 'string' ? req.query.model : undefined;
-    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
-    res.json(intelligenceEngine.buildSankey(lens, windowHours, { machineId, model, status }));
+    const lens = (typeof req.query.lens === 'string' ? req.query.lens : 'attempts') as any;
+    const perspective = (typeof req.query.perspective === 'string' ? req.query.perspective : 'fleet') as any;
+    const windowHours = Number(req.query.windowHours ?? 24) || 0;
+    const projects = typeof req.query.projects === 'string' && req.query.projects.trim()
+      ? req.query.projects.split(',').map(s => s.trim()).filter(Boolean)
+      : undefined;
+    const maxPerColumn = Number(req.query.maxPerColumn ?? 7) || 7;
+    res.json(v7Svc.buildSankeyV7({ perspective, lens, projects, windowHours, maxPerColumn }));
   });
 
   app.get('/api/v1/control-center/intelligence/accounting', requireViewer, (req: Request, res: Response) => {

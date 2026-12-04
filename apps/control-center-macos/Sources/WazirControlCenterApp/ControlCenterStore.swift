@@ -137,8 +137,27 @@ final class ControlCenterStore {
 
     // Studio & Intelligence State
     var sankey: SankeyResultDTO?
+    var sankeyV7: SankeyV7ResultDTO?
+    var selectedPerspective: SankeyPerspective = .project
     var selectedLens: SankeyLens = .attempts
-    var selectedWindowHours: Int = 24
+    var selectedLensV7: SankeyLensV7 = .attempts
+    var selectedWindowHours: Int = 0
+    var selectedProject: String = "all"
+    var availableProjects: [String] = []
+    var selectedProjectsFilter: Set<String> = []
+    var executiveOverview: ExecutiveOverviewDTO?
+    var canonicalFleet: CanonicalFleetResponse?
+    var dataQuality: DataQualityReportDTO?
+    var modelCatalog: ModelCatalogResponse?
+    var modelFitResults: ModelFitResponse?
+    var endpointObservatory: EndpointObservatoryResponse?
+    var runsInvestigation: RunsInvestigationResponse?
+    var generatedWorkflow: WorkflowGenerationResponse?
+    var goalOptimization: GoalOptimizationResponse?
+    var selectedOptimizationGoal: String = "balanced"
+    var analystBriefing: AnalystBriefingDTO?
+    var analystContextLabel: String?
+    var showDiagnosticsPopover: Bool = false
     var accounting: ExecutionAccountingDTO?
     var agentGraph: AgentGraphDTO?
     var selectedReplay: ReplayTimelineDTO?
@@ -267,6 +286,7 @@ final class ControlCenterStore {
         _ = await (phase1Connect, phase1Sankey)
         Task { [weak self] in
             await self?.loadStudioData()
+            await self?.loadV7Observatories()
         }
     }
 
@@ -644,13 +664,79 @@ final class ControlCenterStore {
         isSyncingBackground = true
         defer { isSyncingBackground = false }
         do {
-            sankey = try await client?.fetchSankey(lens: selectedLens, windowHours: selectedWindowHours)
+            let projList = selectedProject == "all" ? Array(selectedProjectsFilter) : [selectedProject]
+            async let v7Task = client?.fetchSankeyV7(perspective: selectedPerspective, lens: selectedLensV7, projects: projList, windowHours: selectedWindowHours)
+            async let legacyTask = client?.fetchSankey(lens: selectedLens, windowHours: selectedWindowHours == 0 ? 720 : selectedWindowHours)
+            if let v7 = try await v7Task {
+                sankeyV7 = v7
+                availableProjects = v7.availableProjects
+            }
+            sankey = try await legacyTask
             sankeyState = .loaded
             saveSnapshotToDisk()
         } catch {
             sankeyState = .failed(error.localizedDescription)
             writeLog("loadSankey failed: \(error.localizedDescription)")
         }
+    }
+
+    func loadV7Observatories() async {
+        guard let activeClient = client else { return }
+        async let execTask = try? activeClient.fetchExecutiveOverview(projectId: selectedProject, windowHours: selectedWindowHours)
+        async let fleetTask = try? activeClient.fetchCanonicalFleet()
+        async let dqTask = try? activeClient.fetchDataQuality()
+        async let catTask = try? activeClient.fetchModelCatalog()
+        async let epTask = try? activeClient.fetchEndpointObservatory()
+        async let runsTask = try? activeClient.fetchRunsInvestigation(projectId: selectedProject, status: "all", limit: 100)
+        async let optTask = try? activeClient.analyzeOptimizationGoals(goal: selectedOptimizationGoal)
+        async let briefTask = try? activeClient.fetchAnalystBriefing(projectId: selectedProject)
+
+        if let v = await execTask { executiveOverview = v }
+        if let v = await fleetTask { canonicalFleet = v }
+        if let v = await dqTask { dataQuality = v }
+        if let v = await catTask { modelCatalog = v }
+        if let v = await epTask { endpointObservatory = v }
+        if let v = await runsTask { runsInvestigation = v }
+        if let v = await optTask { goalOptimization = v }
+        if let v = await briefTask { analystBriefing = v }
+    }
+
+    func testAllEndpointsV7() async {
+        guard let activeClient = client else { return }
+        isSyncingBackground = true
+        defer { isSyncingBackground = false }
+        if let res = try? await activeClient.testAllEndpoints() {
+            endpointObservatory = EndpointObservatoryResponse(
+                endpoints: res.endpoints,
+                byRuntime: endpointObservatory?.byRuntime ?? [],
+                lowestLatency: endpointObservatory?.lowestLatency
+            )
+        }
+    }
+
+    func evaluateModelFit(machineId: String) async {
+        modelFitResults = try? await client?.fetchModelFit(machineId: machineId)
+    }
+
+    func generateWorkflowFromPrompt(objective: String, orchestrator: String, pattern: String) async {
+        generatedWorkflow = try? await client?.generateWorkflow(objective: objective, orchestrator: orchestrator, pattern: pattern)
+    }
+
+    func analyzeOptimizationGoal(_ goal: String) async {
+        selectedOptimizationGoal = goal
+        goalOptimization = try? await client?.analyzeOptimizationGoals(goal: goal)
+    }
+
+    func applyOptimizationAction(id: String, action: String) async {
+        _ = try? await client?.applyOptimizationAction(id: id, action: action)
+        await analyzeOptimizationGoal(selectedOptimizationGoal)
+    }
+
+    func openAnalystWithContext(_ label: String, prompt: String) {
+        analystContextLabel = label
+        analystQuestion = prompt
+        selectedNavigationItem = .analyst
+        Task { await askAnalyst() }
     }
 
     func extractLocalSetup() async {

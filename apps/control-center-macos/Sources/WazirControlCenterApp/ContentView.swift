@@ -3,96 +3,127 @@ import WazirControlCenterCore
 
 struct ContentView: View {
     @Bindable var store: ControlCenterStore
-    
+
     var body: some View {
         NavigationSplitView {
             List(ControlCenterStore.NavigationItem.allCases, selection: $store.selectedNavigationItem) { item in
                 Label(item.title, systemImage: item.systemImage)
                     .tag(item)
             }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 220)
+            .navigationSplitViewColumnWidth(min: 190, ideal: 220)
         } detail: {
             HSplitView {
-                switch store.selectedNavigationItem {
-                case .intelligence:
-                    SankeyCanvasView(store: store)
-                case .universe:
-                    FleetUniverseCanvasView(store: store)
-                case .overview:
-                    OverviewStudioView(store: store)
-                case .fleet:
-                    FleetTableView(store: store)
-                case .models:
-                    ModelsMatrixView(store: store)
-                case .endpoints:
-                    EndpointsView(store: store)
-                case .runs:
-                    RunsListView(store: store)
-                case .studio:
-                    WorkflowStudioView(store: store)
-                case .optimization:
-                    OptimizationLabView(store: store)
-                case .analyst:
-                    AiAnalystView(store: store)
-                case .setup:
-                    SetupWorkspaceView(store: store)
+                Group {
+                    switch store.selectedNavigationItem {
+                    case .intelligence:
+                        SankeyCanvasView(store: store)
+                    case .universe:
+                        FleetUniverseCanvasView(store: store)
+                    case .overview:
+                        OverviewDashboardView(store: store)
+                    case .fleet:
+                        FleetHardwareView(store: store)
+                    case .models:
+                        ModelObservatoryView(store: store)
+                    case .endpoints:
+                        EndpointObservatoryView(store: store)
+                    case .runs:
+                        RunsInvestigationView(store: store)
+                    case .studio:
+                        WorkflowPipelineView(store: store)
+                    case .optimization:
+                        OptimizationLabView(store: store)
+                    case .analyst:
+                        AiAnalystView(store: store)
+                    case .setup:
+                        SetupWorkspaceView(store: store)
+                    }
                 }
-                
+                .frame(minWidth: 680, maxWidth: .infinity, maxHeight: .infinity)
+
                 if store.isInspectorVisible {
                     InspectorDrawerView(store: store)
-                        .frame(minWidth: 260, idealWidth: 320, maxWidth: 400)
+                        .frame(minWidth: 280, idealWidth: 340, maxWidth: 420)
                 }
             }
         }
-        .navigationTitle("Control Center")
+        .navigationTitle("Wazir Fleet Intelligence Studio")
         .toolbar {
-            ToolbarItem(placement: .status) {
-                HStack(spacing: 8) {
-                    Text(store.connectionState.label)
-                        .font(.caption)
-                    
-                    Text(store.apiBaseURL)
-                        .font(.caption)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: 200, alignment: .leading)
-                    
-                    if let version = store.backendVersion {
-                        Text(version)
-                            .font(.caption)
-                    } else {
-                        Text("-")
-                            .font(.caption)
+            ToolbarItemGroup(placement: .navigation) {
+                Picker("Project", selection: $store.selectedProject) {
+                    Text("All Projects").tag("all")
+                    ForEach(store.availableProjects, id: \.self) { p in
+                        Text(p).tag(p)
                     }
-                    
-                    Button("Retry") {
-                        Task {
-                            await store.refresh()
-                        }
+                }
+                .frame(width: 140)
+                .onChange(of: store.selectedProject) { _, _ in
+                    Task {
+                        await store.loadSankey()
+                        await store.loadV7Observatories()
                     }
-                    .buttonStyle(.bordered)
-                    .font(.caption)
+                }
+
+                Picker("Range", selection: $store.selectedWindowHours) {
+                    Text("All Time").tag(0)
+                    Text("24h").tag(24)
+                    Text("72h").tag(72)
+                    Text("7d").tag(168)
+                    Text("30d").tag(720)
+                }
+                .frame(width: 100)
+                .onChange(of: store.selectedWindowHours) { _, _ in
+                    Task {
+                        await store.loadSankey()
+                        await store.loadV7Observatories()
+                    }
                 }
             }
-            
+
+            ToolbarItem(placement: .status) {
+                Button {
+                    store.showDiagnosticsPopover.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(store.connectionState.color)
+                            .frame(width: 8, height: 8)
+                        Text(store.connectionState.label)
+                            .font(.caption.weight(.medium))
+                    }
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $store.showDiagnosticsPopover) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Control Plane Diagnostics").font(.headline)
+                        Text("URL: \(store.apiBaseURL)").font(.caption.monospaced())
+                        Text("Version: \(store.backendVersion ?? "-")").font(.caption)
+                        Text("State: \(store.connectionState.label)").font(.caption)
+                        if store.connectionState != .connected {
+                            Button("Retry Connection") {
+                                Task { await store.refresh() }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                    .padding()
+                    .frame(width: 340)
+                }
+            }
+
             ToolbarItemGroup(placement: .primaryAction) {
                 if store.isSyncingBackground {
-                    ProgressView()
-                        .controlSize(.small)
+                    ProgressView().controlSize(.small)
                 }
-
-                Button("Setup") {
-                    store.selectedNavigationItem = .setup
-                }
-
                 Button("Command Palette") {
                     store.isCommandPalettePresented = true
                 }
                 .keyboardShortcut("k", modifiers: [.command])
-                
-                Button("Refresh") {
-                    Task {
-                        await store.refresh()
-                    }
+
+                Button {
+                    Task { await store.refresh() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
                 }
                 .keyboardShortcut("r", modifiers: [.command])
 

@@ -1,195 +1,190 @@
 import type { ControlCenterStore } from './controlCenterStore.js';
+import { CanonicalIdentityService } from './canonicalIdentityService.js';
 
-export type ClaimClassification = 
-  | 'failure'
-  | 'latency'
-  | 'cost'
-  | 'fleet'
+export type AnalystMode =
+  | 'infrastructure'
+  | 'performance'
   | 'model'
-  | 'overview';
+  | 'context'
+  | 'cost'
+  | 'failure'
+  | 'orchestration'
+  | 'quality'
+  | 'executive';
+
+export type ClaimClassification =
+  | 'observed_fact'
+  | 'measured_result'
+  | 'statistical_association'
+  | 'prediction'
+  | 'hypothesis'
+  | 'recommendation'
+  | 'missing_evidence';
 
 export interface AnalystClaim {
-  id: string;
   text: string;
   classification: ClaimClassification;
   evidenceCount: number;
 }
 
+export interface AnalystChartSpec {
+  type: 'bar' | 'sankey';
+  title: string;
+  items: Array<{ label: string; value: number }>;
+}
+
 export interface AnalystAnswer {
-  claims: AnalystClaim[];
+  question: string;
+  mode?: AnalystMode;
   summary: string;
-  chartSpec?: {
-    type: 'bar' | 'sankey';
-    title: string;
-    items: Array<{ label: string; value: number }>;
-  };
+  directAnswer: string;
+  claims: AnalystClaim[];
+  chartSpec?: AnalystChartSpec;
+  measurementPeriod: string;
+  confidenceAndLimitations: string;
+  recommendedAction?: string;
+  targetWorkspace?: string;
+  generatedAt: string;
+}
+
+export interface AnalystBriefing {
+  generatedAt: string;
+  measurementPeriod: string;
+  fleetHealthSummary: string;
+  criticalIncidents: Array<{ title: string; severity: 'critical' | 'warning' | 'info'; evidence: string; targetWorkspace: string }>;
+  topPerformers: Array<{ label: string; metric: string }>;
+  underutilizedMachines: Array<{ machineId: string; name: string; ramGb: number | null; runs: number }>;
+  topTokenProject: { projectId: string; tokens: number } | null;
+  telemetryGaps: string[];
+  nextActions: Array<{ title: string; reason: string; targetWorkspace: string }>;
+}
+
+function isSuccess(status?: string | null): boolean {
+  return ['succeeded', 'completed', 'ok', 'passed'].includes((status || '').toLowerCase());
 }
 
 export class AiAnalystService {
-  constructor(private store: ControlCenterStore) {}
+  constructor(private readonly store: ControlCenterStore) {}
 
-  async answerQuestion(question: string): Promise<AnalystAnswer> {
-    const lowerQuestion = question.toLowerCase();
-    
-    // Determine topic from question
-    let topic: ClaimClassification | null = null;
-    if (lowerQuestion.includes('failure') || lowerQuestion.includes('error')) {
-      topic = 'failure';
-    } else if (lowerQuestion.includes('latency') || lowerQuestion.includes('slow')) {
-      topic = 'latency';
-    } else if (lowerQuestion.includes('token') || lowerQuestion.includes('cost')) {
-      topic = 'cost';
-    } else if (lowerQuestion.includes('machine') || lowerQuestion.includes('fleet')) {
-      topic = 'fleet';
-    } else if (lowerQuestion.includes('model')) {
-      topic = 'model';
-    } else {
-      topic = 'overview';
+  getDefaultBriefing(projectId?: string): AnalystBriefing {
+    const identity = new CanonicalIdentityService(this.store);
+    const { machines } = identity.getCanonicalFleet();
+    const dq = identity.getDataQualityReport();
+    let runs = this.store.listRuns();
+    if (projectId && projectId !== 'all') {
+      runs = runs.filter(r => (r.project_id || 'Unattributed Project') === projectId);
     }
 
-    // Fetch all data
-    const [machines, endpoints, modelInstances, runs, performanceHistory] = 
-      await Promise.all([
-        this.store.listMachines(),
-        this.store.listEndpoints(),
-        this.store.listModelInstances(),
-        this.store.listRuns(),
-        this.store.listPerformanceHistory(500)
-      ]);
+    const online = machines.filter(m => m.status === 'online').length;
+    const degraded = machines.filter(m => m.status !== 'online');
+    const succeeded = runs.filter(r => isSuccess(r.status)).length;
+    const rate = runs.length > 0 ? Math.round((succeeded / runs.length) * 100) : 0;
 
-    // Build claims based on topic
-    const claims: AnalystClaim[] = [];
-    
-    if (topic === 'failure' || topic === 'overview') {
-      const failureCountByModel = new Map<string, number>();
-      performanceHistory.forEach(item => {
-        if (item.passed === 0) {
-          const modelId = item.model_id || 'unknown';
-          failureCountByModel.set(modelId, (failureCountByModel.get(modelId) || 0) + 1);
-        }
+    const criticalIncidents: AnalystBriefing['criticalIncidents'] = [];
+    if (degraded.length > 0) {
+      criticalIncidents.push({
+        title: `${degraded.length} machine(s) degraded or offline`,
+        severity: 'warning',
+        evidence: degraded.map(m => `${m.name} (${m.status})`).slice(0, 4).join(', '),
+        targetWorkspace: 'fleet',
       });
-      
-      if (failureCountByModel.size > 0) {
-        claims.push({
-          id: 'failures-by-model',
-          text: `Detected ${Array.from(failureCountByModel.values()).reduce((a, b) => a + b, 0)} failures across models`,
-          classification: 'failure',
-          evidenceCount: failureCountByModel.size
-        });
-      }
     }
-
-    if (topic === 'latency' || topic === 'overview') {
-      const avgLatencyByMachine = new Map<string, number>();
-      performanceHistory.forEach(item => {
-        if (item.duration_ms && item.machine_id) {
-          const current = avgLatencyByMachine.get(item.machine_id) || 0;
-          const count = avgLatencyByMachine.get(item.machine_id + '_count') || 0;
-          avgLatencyByMachine.set(item.machine_id, (current * count + item.duration_ms) / (count + 1));
-          avgLatencyByMachine.set(item.machine_id + '_count', count + 1);
-        }
+    if (dq.staleOrDegradedEndpoints > 0) {
+      criticalIncidents.push({
+        title: `${dq.staleOrDegradedEndpoints} endpoint(s) not inference-verified`,
+        severity: 'warning',
+        evidence: 'Run Test All in Endpoint Observatory to refresh readiness.',
+        targetWorkspace: 'endpoints',
       });
-      
-      if (avgLatencyByMachine.size > 0) {
-        claims.push({
-          id: 'latency-by-machine',
-          text: `Average latency varies across machines`,
-          classification: 'latency',
-          evidenceCount: avgLatencyByMachine.size
-        });
-      }
     }
 
-    if (topic === 'cost' || topic === 'overview') {
-      const totalCost = performanceHistory.reduce((sum, item) => sum + (item.cost_usd || 0), 0);
-      if (totalCost > 0) {
-        claims.push({
-          id: 'cost-overview',
-          text: `Total estimated cost: $${totalCost.toFixed(2)}`,
-          classification: 'cost',
-          evidenceCount: performanceHistory.length
-        });
-      }
+    const topPerformers = machines
+      .filter(m => m.totalRuns > 0)
+      .sort((a, b) => b.succeededRuns - a.succeededRuns)
+      .slice(0, 3)
+      .map(m => ({ label: m.name, metric: `${m.succeededRuns}/${m.totalRuns} succeeded (${Math.round((m.successRate ?? 0) * 100)}%)` }));
+
+    const underutilizedMachines = machines
+      .filter(m => (m.ramGb ?? 0) >= 64 && m.totalRuns < 10)
+      .map(m => ({ machineId: m.id, name: m.name, ramGb: m.ramGb, runs: m.totalRuns }));
+
+    const projTokens = new Map<string, number>();
+    for (const r of runs) {
+      const p = r.project_id || 'Unattributed Project';
+      projTokens.set(p, (projTokens.get(p) ?? 0) + (r.input_tokens ?? 0) + (r.output_tokens ?? 0));
+    }
+    const topProj = Array.from(projTokens.entries()).sort((a, b) => b[1] - a[1])[0];
+
+    const telemetryGaps: string[] = [];
+    if (dq.telemetryCoverage.pctWithTokens < 90) telemetryGaps.push(`Token telemetry present on ${dq.telemetryCoverage.pctWithTokens}% of runs`);
+    if (dq.unattributedRuns > 0) telemetryGaps.push(`${dq.unattributedRuns} run(s) lack project attribution`);
+
+    return {
+      generatedAt: new Date().toISOString(),
+      measurementPeriod: `All ${runs.length} recorded runs`,
+      fleetHealthSummary: `${online}/${machines.length} canonical machines online · ${succeeded}/${runs.length} runs succeeded (${rate}%).`,
+      criticalIncidents,
+      topPerformers,
+      underutilizedMachines,
+      topTokenProject: topProj ? { projectId: topProj[0], tokens: topProj[1] } : null,
+      telemetryGaps,
+      nextActions: [
+        { title: 'Inspect Project Execution Flow', reason: 'Trace token & failure paths by project', targetWorkspace: 'intelligence' },
+        { title: 'Verify Endpoint Readiness', reason: 'Probe all local & Tailscale runtimes', targetWorkspace: 'endpoints' },
+        { title: 'Review Data Quality', reason: `${dq.resolvedDuplicates.length} duplicate machine groups reconciled`, targetWorkspace: 'fleet' },
+      ],
+    };
+  }
+
+  answerQuestion(question: string, opts?: { mode?: AnalystMode; projectId?: string; contextObject?: string }): AnalystAnswer {
+    const identity = new CanonicalIdentityService(this.store);
+    const { machines } = identity.getCanonicalFleet();
+    let runs = this.store.listRuns();
+    if (opts?.projectId && opts.projectId !== 'all') {
+      runs = runs.filter(r => (r.project_id || 'Unattributed Project') === opts.projectId);
     }
 
-    if (topic === 'fleet' || topic === 'overview') {
-      if (machines.length > 0) {
-        claims.push({
-          id: 'machine-count',
-          text: `Currently managing ${machines.length} machines`,
-          classification: 'fleet',
-          evidenceCount: machines.length
-        });
-      }
-    }
+    const q = question.toLowerCase();
+    const succeeded = runs.filter(r => isSuccess(r.status)).length;
+    const totalTokens = runs.reduce((s, r) => s + (r.input_tokens ?? 0) + (r.output_tokens ?? 0), 0);
 
-    if (topic === 'model' || topic === 'overview') {
-      if (modelInstances.length > 0) {
-        claims.push({
-          id: 'model-count',
-          text: `Currently managing ${modelInstances.length} model instances`,
-          classification: 'model',
-          evidenceCount: modelInstances.length
-        });
-      }
-    }
+    let directAnswer = `Across ${runs.length} runs, ${succeeded} succeeded (${runs.length > 0 ? Math.round((succeeded / runs.length) * 100) : 0}%) consuming ${(totalTokens / 1000).toFixed(1)}K tokens.`;
+    let targetWorkspace = 'overview';
+    let items: Array<{ label: string; value: number }> = machines.slice(0, 6).map(m => ({ label: m.name, value: m.totalRuns }));
+    let chartTitle = 'Runs by Canonical Machine';
 
-    // Generate summary
-    let summary = '';
-    if (claims.length === 0) {
-      summary = 'No specific issues detected in the current data.';
-    } else if (claims.length === 1) {
-      summary = claims[0].text;
-    } else {
-      const classifications = Array.from(new Set(claims.map(c => c.classification)));
-      summary = `Analysis shows ${claims.length} key areas: ${classifications.join(', ')}.`;
-    }
-
-    // Build chart spec if relevant data exists
-    let chartSpec: AnalystAnswer['chartSpec'] = undefined;
-    
-    if (topic === 'failure' || topic === 'overview') {
-      const failureCountByModel = new Map<string, number>();
-      performanceHistory.forEach(item => {
-        if (item.passed === 0) {
-          const modelId = item.model_id || 'unknown';
-          failureCountByModel.set(modelId, (failureCountByModel.get(modelId) || 0) + 1);
-        }
-      });
-      
-      if (failureCountByModel.size > 0) {
-        chartSpec = {
-          type: 'bar',
-          title: 'Failures by Model',
-          items: Array.from(failureCountByModel.entries()).map(([modelId, count]) => ({
-            label: modelId,
-            value: count
-          }))
-        };
+    if (q.includes('project') || q.includes('token')) {
+      const projMap = new Map<string, number>();
+      for (const r of runs) {
+        const p = r.project_id || 'Unattributed Project';
+        projMap.set(p, (projMap.get(p) ?? 0) + (r.input_tokens ?? 0) + (r.output_tokens ?? 0));
       }
-    } else {
-      const runCountByMachine = new Map<string, number>();
-      runs.forEach(run => {
-        const machineId = run.machine_id || 'unknown';
-        runCountByMachine.set(machineId, (runCountByMachine.get(machineId) || 0) + 1);
-      });
-      
-      if (runCountByMachine.size > 0) {
-        chartSpec = {
-          type: 'bar',
-          title: 'Runs by Machine',
-          items: Array.from(runCountByMachine.entries()).map(([machineId, count]) => ({
-            label: machineId,
-            value: count
-          }))
-        };
-      }
+      const sorted = Array.from(projMap.entries()).sort((a, b) => b[1] - a[1]);
+      if (sorted[0]) directAnswer = `Top token consumer is ${sorted[0][0]} with ${(sorted[0][1] / 1000).toFixed(1)}K tokens.`;
+      items = sorted.slice(0, 6).map(([label, value]) => ({ label, value }));
+      chartTitle = 'Tokens by Project';
+      targetWorkspace = 'intelligence';
+    } else if (q.includes('fail') || q.includes('error') || q.includes('degraded')) {
+      const failed = runs.filter(r => !isSuccess(r.status));
+      directAnswer = `${failed.length} of ${runs.length} runs failed. Check Runs & Replay or Endpoint Observatory for root causes.`;
+      targetWorkspace = 'runs';
     }
 
     return {
-      claims,
-      summary,
-      chartSpec
+      question,
+      mode: opts?.mode,
+      summary: directAnswer,
+      directAnswer,
+      claims: [
+        { text: directAnswer, classification: 'measured_result', evidenceCount: runs.length },
+        { text: `${machines.length} canonical machines evaluated`, classification: 'observed_fact', evidenceCount: machines.length },
+      ],
+      chartSpec: { type: 'bar', title: chartTitle, items },
+      measurementPeriod: `All ${runs.length} recorded runs`,
+      confidenceAndLimitations: 'Deterministic query over canonical SQLite ledger.',
+      recommendedAction: `Open ${targetWorkspace} to inspect supporting records.`,
+      targetWorkspace,
+      generatedAt: new Date().toISOString(),
     };
   }
 }

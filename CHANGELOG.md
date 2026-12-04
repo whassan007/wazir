@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.7.0 — 2026-12-03
+
+**Release**: `v0.7.0`
+**Theme**: Wazir Fleet Intelligence Studio — Full 12-Issue Visual-First Redesign, Canonical Identity Reconciliation, Apple Charts Executive Dashboard & SCADA Water-Pipeline Studio
+
+- **Canonical Infrastructure & Intelligence (`@wazir/core`, `@wazir/api`)**:
+  - Added `CanonicalIdentityService` (`canonicalIdentityService.ts`): reconciles duplicate machine records (`15 raw -> canonical`), separates non-LLM execution sources (`agy_gemini`, `codex`, etc.), computes `DataQualityReport` + telemetry coverage, and evaluates memory-aware `evaluateModelFit` without double-counting unified memory.
+  - Added `ModelCatalogService` (`modelCatalogService.ts`): dynamically classifies models by family, publisher, distribution channel, MoE/total parameters, alignment provenance, and Wazir policy enforcement.
+  - Added `EndpointObservatoryService` (`endpointObservatoryService.ts`): groups endpoints by verified runtime (`Ollama`, `MLX`, `LM Studio`), readiness state, and bounded parallel `POST /endpoints/test-all`.
+  - Added `IntelligenceV7Service` (`intelligenceV7Service.ts`): 5-perspective / 11-lens `buildSankeyV7` with Top-N `"Other"` folding, `getExecutiveOverview`, `getRunsInvestigation`, and `generateWorkflowFromPrompt`.
+  - Upgraded `AiAnalystService` with proactive `getDefaultBriefing()` + 9 Analyst Modes, and `AdaptiveOptimizerService` with goal-based analysis, Pareto frontier, and recommendation lifecycle actions.
+- **Native macOS Studio (`apps/control-center-macos/`)**:
+  - Redesigned all 12 workspaces with Apple `Charts`, interactive `Canvas`, adaptive Dark/Light `StudioTheme`, Global Project & Date filters, Diagnostics Popover, 7-layout `FleetUniverseCanvasView`, 5-perspective `SankeyCanvasView`, `OverviewDashboardView`, `FleetHardwareView`, `ModelObservatoryView`, `EndpointObservatoryView`, `RunsInvestigationView`, `WorkflowPipelineView` (2D SCADA water-pipeline), `OptimizationLabView`, `AiAnalystView`, and `SetupWorkspaceView`.
+
 ## v0.6.1 — 2026-12-03
 
 **Release**: `v0.6.1`

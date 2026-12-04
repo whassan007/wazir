@@ -16,3 +16,7 @@ export * from './reportingService.js';
 export * from './fleetLedgerService.js';
 export * from './intelligenceEngine.js';
 export * from './setupDiscoveryService.js';
+export * from './canonicalIdentityService.js';
+export * from './modelCatalogService.js';
+export * from './endpointObservatoryService.js';
+export * from './intelligenceV7Service.js';

@@ -259,21 +259,37 @@ export class SetupDiscoveryService {
         try {
           const content = readFileSync(path, 'utf-8');
           const json = JSON.parse(content);
-          const rawNodes = Array.isArray(json.nodes)
-            ? json.nodes
-            : json.nodes && typeof json.nodes === 'object'
-              ? Object.entries(json.nodes).map(([id, v]) => ({ id, ...(v as Record<string, unknown>) }))
-              : [];
+          const rawNodes: Array<Record<string, unknown>> = [];
+          if (json.orchestrator && typeof json.orchestrator === 'object') {
+            rawNodes.push({ id: json.orchestrator.node || 'm5pro', name: `Local Orchestrator (${json.orchestrator.node || 'm5pro'})`, ...json.orchestrator });
+          }
+          if (json.worker_farm && typeof json.worker_farm === 'object') {
+            for (const [id, v] of Object.entries<any>(json.worker_farm)) {
+              rawNodes.push({ id, ...v });
+            }
+          }
+          if (json.cpu_workers && typeof json.cpu_workers === 'object') {
+            for (const [id, v] of Object.entries<any>(json.cpu_workers)) {
+              rawNodes.push({ id, runtime: 'ssh', endpointUrl: `ssh://${v.host || id}`, ...v });
+            }
+          }
+          if (Array.isArray(json.nodes)) {
+            rawNodes.push(...json.nodes);
+          } else if (json.nodes && typeof json.nodes === 'object') {
+            for (const [id, v] of Object.entries<any>(json.nodes)) {
+              rawNodes.push({ id, ...v });
+            }
+          }
           for (const node of rawNodes) {
             const ep = (node.endpointUrl || node.endpoint || node.openai_base_url || '') as string;
             if (!ep) continue;
             fleetNodes.push({
               id: String(node.id || node.name || 'node'),
               name: String(node.name || node.id || 'node'),
-              host: typeof node.host === 'string' ? node.host : undefined,
+              host: typeof node.ip === 'string' ? node.ip : (typeof node.host === 'string' ? node.host : undefined),
               endpointUrl: ep,
-              runtime: String(node.runtime || node.provider || 'ollama'),
-              models: Array.isArray(node.models) ? node.models.map(String) : [],
+              runtime: String(node.runtime || (String(node.ram_class || '').includes('MLX') || String(node.hardware || '').includes('MLX') ? 'mlx' : 'ollama')),
+              models: Array.isArray(node.models) ? node.models.map(String) : (typeof node.default_model === 'string' ? [node.default_model] : []),
               enabled: true,
               verificationStatus: 'unverified',
             });

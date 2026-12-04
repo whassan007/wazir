@@ -93,6 +93,14 @@ struct WazirControlCenterSmoke {
             print("SWIFT_STUDIO_ENDPOINTS_OK attempts=\(sankey.summary.totalAttempts) sankeyNodes=\(sankey.nodes.count) sankeyLinks=\(sankey.links.count) accountingRuns=\(acc.totalRuns) templates=\(templates.templates.count)")
             let setup = try await client.fetchSetup()
             print("SWIFT_SETUP_OK exists=\(setup.exists) providers=\(setup.profile?.providers.count ?? 0) fleetNodes=\(setup.profile?.fleetNodes.count ?? 0)")
+            let execOv = try await client.fetchExecutiveOverview()
+            let canFleet = try await client.fetchCanonicalFleet()
+            let cat = try await client.fetchModelCatalog()
+            let epObs = try await client.fetchEndpointObservatory()
+            let inv = try await client.fetchRunsInvestigation()
+            let brief = try await client.fetchAnalystBriefing()
+            let sankeyV7 = try await client.fetchSankeyV7(perspective: .project)
+            print("SWIFT_V7_ENDPOINTS_OK canonicalMachines=\(canFleet.machines.count) models=\(cat.models.count) endpoints=\(epObs.endpoints.count) briefingIncidents=\(brief.criticalIncidents.count) execRuns=\(execOv.kpis.totalRuns) invRuns=\(inv.totalMatched) sankeyProjects=\(sankeyV7.availableProjects.count)")
         }
 
         if runTestEndpoint, let localEp = fleet.endpoints.first(where: { $0.machineId.contains("127.0.0.1") }) ?? fleet.endpoints.first {
