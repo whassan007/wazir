@@ -1,0 +1,128 @@
+import Foundation
+import WazirControlCenterCore
+
+@main
+struct WazirControlCenterSmoke {
+    static func main() async throws {
+        let args = CommandLine.arguments
+        var urlOverride: String? = nil
+        var targetRunId: String? = nil
+        var runAllEndpoints = false
+        var runDiscover = false
+        var runTestEndpoint = false
+        var inferencePrompt: String? = nil
+        var expectUnavailable = false
+
+        var i = 1
+        while i < args.count {
+            switch args[i] {
+            case "--url" where i + 1 < args.count:
+                urlOverride = args[i + 1]
+                i += 2
+            case "--run-id" where i + 1 < args.count:
+                targetRunId = args[i + 1]
+                i += 2
+            case "--all-endpoints":
+                runAllEndpoints = true
+                i += 1
+            case "--discover":
+                runDiscover = true
+                i += 1
+            case "--test-endpoint":
+                runTestEndpoint = true
+                i += 1
+            case "--execute-inference" where i + 1 < args.count:
+                inferencePrompt = args[i + 1]
+                i += 2
+            case "--expect-unavailable":
+                expectUnavailable = true
+                i += 1
+            default:
+                i += 1
+            }
+        }
+
+        let config: ControlPlaneConfiguration
+        if let urlOverride {
+            config = try ControlPlaneConfiguration(baseURLString: urlOverride, requestTimeout: 5, healthTimeout: 3)
+        } else {
+            config = try ControlPlaneConfiguration.resolveDefault()
+        }
+
+        let client = ControlPlaneClient(configuration: config)
+
+        if expectUnavailable {
+            do {
+                _ = try await client.fetchHealth()
+                fatalError("Expected backendUnavailable for \(config.serverBaseURL.absoluteString), but succeeded")
+            } catch let err as ControlPlaneClientError {
+                switch err {
+                case .backendUnavailable, .timedOut:
+                    print("SWIFT_UNAVAILABLE_OK error=\(err.localizedDescription)")
+                    return
+                default:
+                    fatalError("Unexpected error for unavailable check: \(err)")
+                }
+            }
+        }
+
+        let health = try await client.fetchHealth()
+        let overview = try await client.fetchOverview()
+        let fleet = try await client.fetchFleet()
+        let models = try await client.fetchModels()
+        let runs = try await client.fetchRuns()
+
+        print("SWIFT_SMOKE_OK version=\(health.version) url=\(config.controlCenterBaseURL.absoluteString) machines=\(fleet.machines.count) endpoints=\(fleet.endpoints.count) models=\(models.models.count) runs=\(runs.runs.count) online=\(overview.machines.online)")
+
+        if runAllEndpoints {
+            if let firstMachine = fleet.machines.first {
+                let m = try await client.fetchMachine(id: firstMachine.id)
+                print("SWIFT_MACHINE_OK id=\(m.id) status=\(m.status)")
+            }
+            let eps = try await client.fetchEndpoints()
+            let topo = try await client.fetchTopology()
+            let adapters = try await client.fetchAdapters()
+            let patterns = try await client.fetchPatterns()
+            let configs = try await client.fetchConfigs()
+            let history = try await client.fetchAnalyticsHistory()
+            let recs = try await client.fetchOptimizationRecommendations()
+            print("SWIFT_ALL_ENDPOINTS_OK endpoints=\(eps.endpoints.count) topoNodes=\(topo.nodes.count) adapters=\(adapters.adapters.count) patterns=\(patterns.patterns.count) configs=\(configs.versions.count) history=\(history.records.count) recs=\(recs.recommendations.count)")
+        }
+
+        if runTestEndpoint, let localEp = fleet.endpoints.first(where: { $0.machineId.contains("127.0.0.1") }) ?? fleet.endpoints.first {
+            let tested = try await client.testEndpoint(id: localEp.id, probeInference: false)
+            print("SWIFT_ENDPOINT_TEST_OK id=\(tested.endpoint.id) health=\(tested.endpoint.healthLevel) latencyMs=\(tested.endpoint.latencyMs ?? 0)")
+        }
+
+        if runDiscover {
+            let stream = try await client.streamEvents(afterSeq: 0)
+            let sseTask = Task {
+                var count = 0
+                for try await evt in stream {
+                    if evt.event.hasPrefix("fleet.") {
+                        count += 1
+                    }
+                    if count >= 2 { break }
+                }
+                return count
+            }
+            let discovered = try await client.discoverFleet(probeInference: false, timeoutMs: 1500)
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            sseTask.cancel()
+            print("SWIFT_DISCOVER_OK machines=\(discovered.machines.count) endpoints=\(discovered.endpoints.count) models=\(discovered.modelInstances.count) at=\(discovered.discoveredAt)")
+        }
+
+        if let prompt = inferencePrompt {
+            let result = try await client.executeRun(ExecuteRunRequest(objective: prompt, projectId: "wazir-smoke"))
+            print("SWIFT_INFERENCE_OK id=\(result.run.id) status=\(result.run.status) model=\(result.run.modelId ?? "-") durationMs=\(result.run.durationMs ?? 0)")
+        }
+
+        if let runId = targetRunId {
+            let detail = try await client.fetchRunDetail(id: runId)
+            guard detail.run.id == runId else {
+                fatalError("Run ID mismatch: expected \(runId), got \(detail.run.id)")
+            }
+            print("SWIFT_RUN_MATCH id=\(detail.run.id) status=\(detail.run.status) model=\(detail.run.modelId ?? "-")")
+        }
+    }
+}

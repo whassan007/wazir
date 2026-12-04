@@ -98,39 +98,21 @@ export function registerConsolidatedCommands(program: Command): void {
       });
 
     fleetCmd
-      .command('sync')
-      .description('Sync apps/wazir-fleet with the latest upstream Fleet repository')
-      .option('--build', 'Rebuild the macOS Wazir Fleet app bundle after syncing')
-      .option('--open', 'Open Wazir Fleet after building')
-      .option('--remote', 'Fetch from GitHub if local Fleet checkout is not present')
-      .option('--json', 'Output JSON')
-      .action((options: { build?: boolean; open?: boolean; remote?: boolean; json?: boolean }) => {
-        const scriptPath = path.resolve(process.cwd(), 'scripts/sync-fleet-upstream.mjs');
-        if (!fs.existsSync(scriptPath)) {
-          console.error('scripts/sync-fleet-upstream.mjs not found in current repository.');
-          process.exit(1);
-        }
-        const args = [scriptPath, '--json'];
-        if (options.build) args.push('--build');
-        if (options.open) args.push('--open');
-        if (options.remote) args.push('--remote');
-        const res = spawnSync(process.execPath, args, { encoding: 'utf8' });
-        if (res.status !== 0) {
-          console.error(res.stderr || res.stdout || 'Fleet sync failed.');
-          process.exit(res.status ?? 1);
-        }
-        console.log(options.json ? res.stdout.trim() : `Wazir Fleet synced: ${res.stdout.trim()}`);
-      });
-
-    fleetCmd
       .command('app')
-      .description('Sync latest Fleet upstream and build/open the native macOS Wazir Fleet app')
+      .description('Open the native macOS Wazir Control Center app (or build it if missing)')
       .option('--no-open', 'Build without opening')
       .action((options: { open?: boolean }) => {
-        const scriptPath = path.resolve(process.cwd(), 'scripts/sync-fleet-upstream.mjs');
-        const args = [scriptPath, '--if-present', '--build'];
-        if (options.open !== false) args.push('--open');
-        const res = spawnSync(process.execPath, args, { stdio: 'inherit' });
+        const appPath = '/Applications/Wazir Control Center.app';
+        if (process.platform === 'darwin' && fs.existsSync(appPath) && options.open !== false) {
+          const res = spawnSync('open', [appPath], { stdio: 'inherit' });
+          process.exit(res.status ?? 0);
+        }
+        const scriptPath = path.resolve(process.cwd(), 'scripts/build-control-center-macos.sh');
+        if (!fs.existsSync(scriptPath)) {
+          console.error('Wazir Control Center app is not installed and scripts/build-control-center-macos.sh was not found.');
+          process.exit(1);
+        }
+        const res = spawnSync('bash', [scriptPath], { stdio: 'inherit' });
         process.exit(res.status ?? 0);
       });
   }
@@ -213,10 +195,10 @@ export function registerConsolidatedCommands(program: Command): void {
     });
   program.addCommand(evalAlias);
 
-  // `wa inspect <ref>`
+  // `wa fleet-inspect <ref>` (unshadows `wa inspect <runId>` in workflowCommands.ts)
   program
-    .command('inspect <ref>')
-    .description('Deterministically inspect a host, model, extension, or run')
+    .command('fleet-inspect <ref>')
+    .description('Deterministically inspect a host, model, or extension')
     .option('--json', 'Output JSON')
     .action((ref: string, options: { json?: boolean }) => {
       const host = DEFAULT_FLEET_HOSTS.find((h) => h.id === ref || (h.aliases ?? []).includes(ref));

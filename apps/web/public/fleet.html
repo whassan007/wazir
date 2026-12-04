@@ -104,7 +104,7 @@
     async function loadSnapshot() {
       const statusEl = document.getElementById('conn-status');
       try {
-        const res = await fetch('/api/v1/public/control-plane-demo');
+        const res = await fetch('/api/v1/control-plane/snapshot');
         const data = await res.json();
         statusEl.textContent = 'Connected · Wire v' + (data.wireVersion || 2);
         const hosts = data.machines || data.hosts || [];

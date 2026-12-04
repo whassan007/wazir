@@ -42,6 +42,28 @@ function getExecutablePath(): string {
     : process.execPath;
 }
 
+function resolveRepoRoot(): string {
+  const execPath = getExecutablePath();
+  const candidates = [
+    process.env.WAZIR_REPO_ROOT,
+    path.resolve(path.dirname(execPath), '..'),
+    path.resolve(path.dirname(execPath), '../..'),
+    process.cwd(),
+  ].filter((c): c is string => Boolean(c));
+
+  for (const candidate of candidates) {
+    if (existsSync(path.join(candidate, 'apps/api/dist/main.js'))) {
+      return candidate;
+    }
+  }
+  return process.cwd();
+}
+
+function launchdDomain(): string {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
+  return isRootUser() ? 'system' : `gui/${uid}`;
+}
+
 function resolveServiceBackend(): 'systemd' | 'launchd' | 'windows' | 'unsupported' {
   if (process.platform === 'linux') return 'systemd';
   if (process.platform === 'darwin') return 'launchd';
@@ -87,8 +109,10 @@ export class ServiceManager {
   // --- 1. INSTALL ---
   async install(options: ServiceOptions = {}): Promise<{ success: boolean; message: string; unitPath?: string }> {
     const serviceType = options.type || 'worker';
-    const serviceName = options.name || this.defaultServiceName;
+    const serviceName = options.name || (serviceType === 'api' ? 'control-plane' : this.defaultServiceName);
     const execPath = getExecutablePath();
+    const repoRoot = resolveRepoRoot();
+    const apiEntry = path.join(repoRoot, 'apps/api/dist/main.js');
     const envFile = path.join(this.baseConfigDir, '.env');
     const logsDir = path.join(this.baseConfigDir, 'logs');
     if (!existsSync(logsDir)) mkdirSync(logsDir, { recursive: true });
@@ -98,7 +122,7 @@ export class ServiceManager {
       : `"${execPath}"`;
 
     const startArgs = serviceType === 'api'
-      ? `${execCommand} api start${options.port ? ` --port ${options.port}` : ''}`
+      ? `"${process.execPath}" "${apiEntry}"`
       : `${execCommand} worker start${options.apiUrl ? ` --api-url ${options.apiUrl}` : ''}`;
 
     if (this.backend === 'systemd') {
@@ -164,6 +188,16 @@ WantedBy=${isRoot ? 'multi-user.target' : 'default.target'}
 
       const stdoutLog = path.join(logsDir, `${serviceName}.stdout.log`);
       const stderrLog = path.join(logsDir, `${serviceName}.stderr.log`);
+      const workingDir = serviceType === 'api' ? repoRoot : this.baseConfigDir;
+      const servicePath = `${path.dirname(process.execPath)}:${path.join(os.homedir(), '.local/bin')}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`;
+
+      const programArgsXml = serviceType === 'api'
+        ? `        <string>${process.execPath}</string>\n        <string>${apiEntry}</string>`
+        : `${execPath.endsWith('.js') ? `        <string>${process.execPath}</string>\n        <string>${execPath}</string>` : `        <string>${execPath}</string>`}\n        <string>worker</string>\n        <string>start</string>`;
+
+      const extraEnvXml = serviceType === 'api'
+        ? `\n        <key>WAZIR_HOST</key>\n        <string>127.0.0.1</string>\n        <key>PORT</key>\n        <string>${options.port || 4800}</string>\n        <key>WAZIR_PROJECT_ROOT</key>\n        <string>${repoRoot}</string>`
+        : '';
 
       const plistContent = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -173,18 +207,18 @@ WantedBy=${isRoot ? 'multi-user.target' : 'default.target'}
     <string>${label}</string>
     <key>ProgramArguments</key>
     <array>
-        ${execPath.endsWith('.js') ? `<string>${process.execPath}</string>\n        <string>${execPath}</string>` : `<string>${execPath}</string>`}
-        <string>${serviceType === 'api' ? 'api' : 'worker'}</string>
-        <string>start</string>
+${programArgsXml}
     </array>
     <key>WorkingDirectory</key>
-    <string>${this.baseConfigDir}</string>
+    <string>${workingDir}</string>
     <key>EnvironmentVariables</key>
     <dict>
         <key>NODE_ENV</key>
         <string>production</string>
         <key>WAZIR_HOME</key>
         <string>${this.baseConfigDir}</string>
+        <key>PATH</key>
+        <string>${servicePath}</string>${extraEnvXml}
     </dict>
     <key>RunAtLoad</key>
     <true/>
@@ -203,13 +237,23 @@ WantedBy=${isRoot ? 'multi-user.target' : 'default.target'}
 </plist>
 `;
 
-      writeFileSync(plistPath, plistContent, 'utf8');
+      writeFileSync(plistPath, plistContent, { encoding: 'utf8', mode: 0o644 });
       this.registerManagedDeployment(serviceType, serviceName, 'launchd', plistPath);
 
+      const domain = launchdDomain();
       try {
-        execSync(`launchctl load "${plistPath}"`, { stdio: 'ignore' });
+        execSync(`launchctl bootout "${domain}" "${plistPath}"`, { stdio: 'ignore' });
       } catch {
-        // ignore if not loaded yet
+        // ignore if not loaded
+      }
+      try {
+        execSync(`launchctl bootstrap "${domain}" "${plistPath}"`, { stdio: 'ignore' });
+      } catch {
+        try {
+          execSync(`launchctl load -w "${plistPath}"`, { stdio: 'ignore' });
+        } catch {
+          // ignore if not loaded yet
+        }
       }
 
       return {
@@ -253,7 +297,12 @@ WantedBy=${isRoot ? 'multi-user.target' : 'default.target'}
     }
     if (this.backend === 'launchd') {
       const label = `ai.wazir.${serviceName}`;
-      execSync(`launchctl start "${label}"`, { stdio: 'inherit' });
+      const domain = launchdDomain();
+      try {
+        execSync(`launchctl kickstart -k "${domain}/${label}"`, { stdio: 'inherit' });
+      } catch {
+        execSync(`launchctl start "${label}"`, { stdio: 'inherit' });
+      }
       return { success: true, message: `Started service ${label} via launchd.` };
     }
     if (this.backend === 'windows') {
@@ -274,7 +323,12 @@ WantedBy=${isRoot ? 'multi-user.target' : 'default.target'}
     }
     if (this.backend === 'launchd') {
       const label = `ai.wazir.${serviceName}`;
-      execSync(`launchctl stop "${label}"`, { stdio: 'inherit' });
+      const domain = launchdDomain();
+      try {
+        execSync(`launchctl kill SIGTERM "${domain}/${label}"`, { stdio: 'inherit' });
+      } catch {
+        execSync(`launchctl stop "${label}"`, { stdio: 'inherit' });
+      }
       return { success: true, message: `Stopped service ${label} via launchd.` };
     }
     if (this.backend === 'windows') {
@@ -350,13 +404,24 @@ WantedBy=${isRoot ? 'multi-user.target' : 'default.target'}
       result.installed = existsSync(plistPath);
 
       if (result.installed) {
+        const domain = launchdDomain();
         try {
-          const listOut = execSync(`launchctl list | grep "${label}"`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
-          result.active = listOut.includes(label);
-          result.details = listOut.trim();
+          const printOut = execSync(`launchctl print "${domain}/${label}"`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+          result.active = /state\s*=\s*running/i.test(printOut);
+          const pidMatch = /\bpid\s*=\s*(\d+)/i.exec(printOut);
+          if (pidMatch) {
+            result.pid = Number(pidMatch[1]);
+          }
+          result.details = result.active ? `running (pid ${result.pid ?? 'unknown'})` : 'loaded (not running)';
         } catch {
-          result.active = false;
-          result.details = 'not running';
+          try {
+            const listOut = execSync(`launchctl list | grep "${label}"`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+            result.active = listOut.includes(label);
+            result.details = listOut.trim();
+          } catch {
+            result.active = false;
+            result.details = 'not running';
+          }
         }
       }
       return result;
@@ -417,9 +482,14 @@ WantedBy=${isRoot ? 'multi-user.target' : 'default.target'}
         ? path.join('/Library/LaunchDaemons', `${label}.plist`)
         : path.join(os.homedir(), 'Library/LaunchAgents', `${label}.plist`);
 
+      const domain = launchdDomain();
       try {
-        execSync(`launchctl unload "${plistPath}"`, { stdio: 'ignore' });
-      } catch {}
+        execSync(`launchctl bootout "${domain}" "${plistPath}"`, { stdio: 'ignore' });
+      } catch {
+        try {
+          execSync(`launchctl unload "${plistPath}"`, { stdio: 'ignore' });
+        } catch {}
+      }
 
       if (existsSync(plistPath)) {
         rmSync(plistPath, { force: true });

@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.5.1 — 2026-12-03
+
+**Release**: `v0.5.1`
+**Theme**: Wazir Control Center P0 Backend Integration Repair, Native macOS SwiftUI App, Service Lifecycle & Fleet Execution Ledger Sync
+
+- **macOS Control Center (`apps/control-center-macos/`, `scripts/build-control-center-macos.sh`)**:
+  - Replaced hardcoded `https://api.wazir.ai` default and unnamespaced paths with `ControlPlaneConfiguration` resolving `http://127.0.0.1:4800/api/v1/control-center` by default, while supporting explicitly authorized remote control planes.
+  - Eliminated constructor credential-loading race condition with actor-isolated `ensureCredentialReady()`, strict control-plane identity binding, and `StrictRedirectDelegate` blocking untrusted redirects.
+  - Replaced indefinite loading spinner with 8 explicit connection states (`Connecting`, `Loading`, `Connected`, `Unauthorized`, `Backend unavailable`, `Invalid API response`, `Timed out`, `Partially available`), bounded HTTP timeouts, cancellation, and retry controls.
+  - Reconciled `WazirControlCenterCore`, `WazirControlCenter`, `WazirControlCenterSmoke`, and Swift Testing unit tests (`ControlPlaneClientTests`) onto one shared client and exact backend DTO contracts.
+- **Backend & Persistent Service Lifecycle (`apps/api/`, `apps/cli/src/serviceManager.ts`, `scripts/launchd/ai.wazir.control-plane.plist`)**:
+  - Fixed `GET /api/v1/control-center/adapters`, `POST /api/v1/control-center/endpoints/:id/test`, `POST /api/v1/control-center/configs`, SSE event framing, and incremental `fleet.machine.discovered` events.
+  - Updated `ServiceManager` and `ai.wazir.control-plane.plist` to resolve Node.js, repository root, `WAZIR_HOME`, and logs dynamically without hardcoded paths or embedded secrets, and added `local-viewer.token` / `registration.token` loading in `apps/api/src/main.ts`.
+- **Fleet Execution Ledger Integration (`packages/core/src/controlCenter/fleetLedgerService.ts`, `wa fleet sync-ledgers`)**:
+  - Added read-only, idempotent ingestion of existing Fleet execution ledgers (`control-center-build-telemetry.jsonl`, Lorecraft `events.jsonl` / `03-events-ledger.jsonl`, and `~/.wazir/wazir.json`) into Control Center runs and performance history.
+
 ## v0.5.0 — 2026-11-27
 
 **Release**: `v0.5.0`

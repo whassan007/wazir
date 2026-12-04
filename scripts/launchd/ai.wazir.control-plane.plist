@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent template for the persistent Wazir Control Plane API.
+  Prefer installing via:
+    wa service install --type api --name control-plane --port 4800
+  which resolves the active Node.js binary, repository root, WAZIR_HOME, and
+  log directory automatically. Tokens are read by the API from mode-0600 files
+  in WAZIR_HOME (~/.wazir/local-operator.token, local-viewer.token,
+  registration.token) and are never embedded in this plist.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>ai.wazir.control-plane</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__NODE_BIN__</string>
+        <string>__WAZIR_REPO_ROOT__/apps/api/dist/main.js</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>__WAZIR_REPO_ROOT__</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>NODE_ENV</key>
+        <string>production</string>
+        <key>WAZIR_HOST</key>
+        <string>127.0.0.1</string>
+        <key>PORT</key>
+        <string>4800</string>
+        <key>WAZIR_HOME</key>
+        <string>__WAZIR_HOME__</string>
+        <key>WAZIR_PROJECT_ROOT</key>
+        <string>__WAZIR_REPO_ROOT__</string>
+        <key>PATH</key>
+        <string>__PATH__</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>__WAZIR_HOME__/logs/control-plane.stdout.log</string>
+    <key>StandardErrorPath</key>
+    <string>__WAZIR_HOME__/logs/control-plane.stderr.log</string>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+</dict>
+</plist>

@@ -138,8 +138,15 @@ export function registerDiagnosticsIngestionRoute(app: Express, wazirHome?: stri
   });
 }
 
-export function registerDiagnosticsAdminRoutes(app: Express, wazirHome?: string): void {
+export function registerDiagnosticsAdminRoutes(
+  app: Express,
+  authOrHome?: string | { requireOperator: (req: Request, res: Response, next: import('express').NextFunction) => void },
+  maybeWazirHome?: string,
+): void {
+  const wazirHome = typeof authOrHome === 'string' ? authOrHome : maybeWazirHome;
+  const auth = typeof authOrHome === 'object' && authOrHome !== null ? authOrHome : undefined;
   const { loadStore, saveStore } = getDiagnosticsStoreHelpers(wazirHome);
+  const requireOp = auth?.requireOperator ?? ((_req: Request, _res: Response, next: import('express').NextFunction) => next());
 
   app.get('/api/v1/diagnostics/issues', (_req: Request, res: Response) => {
     const store = loadStore();
@@ -151,12 +158,12 @@ export function registerDiagnosticsAdminRoutes(app: Express, wazirHome?: string)
     });
   });
 
-  app.delete('/api/v1/diagnostics/events', (_req: Request, res: Response) => {
+  app.delete('/api/v1/diagnostics/events', requireOp, (_req: Request, res: Response) => {
     saveStore({ events: [], issues: {} });
     res.json({ purged: true });
   });
 
-  app.post('/api/v1/diagnostics/triage', async (req: Request, res: Response) => {
+  app.post('/api/v1/diagnostics/triage', requireOp, async (req: Request, res: Response) => {
     const fingerprint = typeof req.body?.fingerprint === 'string' ? req.body.fingerprint : '';
     const store = loadStore();
     const issue = store.issues[fingerprint];

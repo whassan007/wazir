@@ -12,6 +12,7 @@ import { installGlobalCrashHandlers } from './crashHandler.js';
 import { resolveAuthoritativePackageVersion } from './version.js';
 import { globalStartupProfiler } from './startupProfiler.js';
 import { registerConsolidatedCommands } from './commands/consolidatedCommands.js';
+import { registerControlCenterCommands } from './commands/controlCenterCommands.js';
 
 let mcpRuntimeChecker: (() => boolean) | undefined;
 let deferredCommandsRegistered = false;
@@ -19,7 +20,7 @@ let deferredCommandsRegistered = false;
 async function ensureDeferredCommandsRegistered(): Promise<void> {
   if (deferredCommandsRegistered) return;
   deferredCommandsRegistered = true;
-  const [mcpMod, webMod, mobileMod, goalMod, workflowMod, handoffMod, shellMod] = await Promise.all([
+  const [mcpMod, webMod, mobileMod, goalMod, workflowMod, handoffMod, shellMod, assureMod] = await Promise.all([
     import('./mcp.js'),
     import('./web.js'),
     import('./mobile.js'),
@@ -27,6 +28,7 @@ async function ensureDeferredCommandsRegistered(): Promise<void> {
     import('./commands/workflowCommands.js'),
     import('./handoff.js'),
     import('./commands/shellCommand.js'),
+    import('./commands/assure.js'),
   ]);
   mcpRuntimeChecker = mcpMod.wasMCPRuntimeUsed;
   mcpMod.registerMCPCommands(program);
@@ -36,6 +38,7 @@ async function ensureDeferredCommandsRegistered(): Promise<void> {
   shellMod.registerShellAndMetaCommands(program, CLI_VERSION);
   program.addCommand(handoffMod.createHandoffCommand());
   workflowMod.registerWorkflowCommands(program);
+  assureMod.registerAssureCommands(program);
 }
 
 globalStartupProfiler.mark('cli.entry');
@@ -3123,6 +3126,7 @@ fabricCmd
 
 program.addCommand(fabricCmd);
 registerConsolidatedCommands(program);
+registerControlCenterCommands(program);
 
 globalStartupProfiler.mark('cli.commands_registered');
 

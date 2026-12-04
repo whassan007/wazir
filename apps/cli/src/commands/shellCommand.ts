@@ -2534,10 +2534,10 @@ export async function runMenuCli(options: {
 }
 
 export function registerShellAndMetaCommands(program: Command, cliVersion?: string): void {
-  if (program.commands.some((c) => c.name() === 'shell')) return;
   const effectiveVersion = cliVersion && cliVersion !== '0.3.1' ? cliVersion : resolveAuthoritativePackageVersion();
 
-  program
+  if (!program.commands.some((c) => c.name() === 'shell')) {
+    program
     .command('shell')
     .description('Launch the universal AI-native Wazir Shell (! for shell, ? for AI, auto by default)')
     .option('-c, --command <cmd>', 'Execute a single command or natural-language request and exit')
@@ -2555,6 +2555,7 @@ export function registerShellAndMetaCommands(program: Command, cliVersion?: stri
     .action(async (options: { command?: string; ai?: boolean; tools?: boolean; model?: string; permissions?: string; debug?: boolean; attach?: string[]; cwd?: string }) => {
       await launchInteractiveWazirShell({ ...options, version: effectiveVersion });
     });
+  }
 
   program
     .command('route <prompt...>')

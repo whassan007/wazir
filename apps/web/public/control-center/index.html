@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wazir Control Center</title>
+  <link rel="stylesheet" href="/wazir-tokens.css" />
+  <link rel="stylesheet" href="/control-center/styles.css" />
+</head>
+<body>
+  <header class="cc-header">
+    <div><strong>Wazir Control Center</strong> <span id="sse-badge" class="pill">Connecting…</span></div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <button id="discover-btn" class="btn" type="button">Discover Fleet</button>
+      <a class="btn secondary" href="/">Classic Dashboard</a>
+    </div>
+  </header>
+  <div class="cc-shell">
+    <aside class="cc-sidebar" id="cc-sidebar"></aside>
+    <main class="cc-main" id="cc-main"></main>
+    <aside class="cc-inspector" id="cc-inspector">
+      <h3 style="margin-top:0;">Inspector</h3>
+      <p style="color:var(--cc-muted);font-size:13px;">Select any machine, endpoint, model, or topology node to inspect live details.</p>
+    </aside>
+  </div>
+  <footer class="cc-feed" id="cc-feed"></footer>
+  <script type="module" src="/control-center/app.js"></script>
+</body>
+</html>

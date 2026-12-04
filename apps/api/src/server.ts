@@ -4,6 +4,9 @@ import { randomUUID } from 'node:crypto';
 import {
   AgentRegistry,
   ComputerRegistry,
+  ControlCenterService,
+  ControlCenterStore,
+  FleetDiscoveryService,
   ModelRegistry,
   ModelLifecycleService,
   ModelLifecycleError,
@@ -48,6 +51,7 @@ import { registerProtocolRoutes } from './protocolRoutes.js';
 import { registerDiagnosticsIngestionRoute, registerDiagnosticsAdminRoutes } from './diagnosticsRoutes.js';
 import { registerPublicRoutes } from './publicRoutes.js';
 import { registerFleetCockpitRoutes } from './fleetCockpitRoutes.js';
+import { registerControlCenterRoutes } from './controlCenterRoutes.js';
 import { wazirVersion } from './version.js';
 import {
   createGoalStudioServices,
@@ -1156,9 +1160,15 @@ export function createApp(state: ApiState) {
   // routes it needs, gated individually by `requireOperatorOrDevice`/
   // `requireViewerOperatorOrDevice` in mobile.ts.
   app.use('/api/v1', auth.requireViewerOrOperator);
-  registerFleetCockpitRoutes(app, { auth, wazirHome: process.env.WAZIR_HOME ?? `${os.homedir()}/.wazir` });
+  const ccWazirHome = process.env.WAZIR_HOME ?? `${os.homedir()}/.wazir`;
+  const ccDbPath = state.store instanceof MemoryStore ? ':memory:' : undefined;
+  const ccStore = new ControlCenterStore(ccDbPath);
+  const ccDiscovery = new FleetDiscoveryService(ccStore, ccWazirHome);
+  const ccService = new ControlCenterService({ store: ccStore, discovery: ccDiscovery, wazirHome: ccWazirHome });
+  registerControlCenterRoutes(app, { auth, service: ccService });
+  registerFleetCockpitRoutes(app, { auth, wazirHome: ccWazirHome });
   app.use('/executions', auth.requireOperator);
-  registerDiagnosticsAdminRoutes(app);
+  registerDiagnosticsAdminRoutes(app, auth);
 
   app.get('/api/v1/overview', async (_req, res) => {
     const allExecutions = await collectAllExecutions(state);

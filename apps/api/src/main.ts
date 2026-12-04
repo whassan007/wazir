@@ -36,9 +36,31 @@ function ensureLoopbackOperatorToken(wazirHome: string, bindHost: string): void 
   }
 }
 
+function loadLocalTokenFiles(wazirHome: string): void {
+  const tokenMappings: Array<{ envKey: string; fileName: string }> = [
+    { envKey: 'WAZIR_API_VIEWER_TOKEN', fileName: 'local-viewer.token' },
+    { envKey: 'WAZIR_REGISTRATION_TOKEN', fileName: 'registration.token' },
+  ];
+  for (const { envKey, fileName } of tokenMappings) {
+    if (process.env[envKey]?.trim()) continue;
+    const tokenPath = path.join(wazirHome, fileName);
+    try {
+      if (fs.existsSync(tokenPath)) {
+        const existing = fs.readFileSync(tokenPath, 'utf8').trim();
+        if (existing.length >= 16) {
+          process.env[envKey] = existing;
+        }
+      }
+    } catch {
+      // Non-fatal if token file cannot be read
+    }
+  }
+}
+
 async function main(): Promise<void> {
   const wazirHome = process.env.WAZIR_HOME ?? path.join(os.homedir(), '.wazir');
   ensureLoopbackOperatorToken(wazirHome, host);
+  loadLocalTokenFiles(wazirHome);
   const store = process.env.WAZIR_DATABASE_URL
     ? await (async () => {
         const { createPool, runKvMigration, PostgresStore } = await import('@wazir/database');
@@ -54,12 +76,16 @@ async function main(): Promise<void> {
   const state = await createApiState({ store, modelStartup: config.models?.startup });
   // Binding beyond loopback without an operator token exposes dispatch and
   // history to the whole network segment; make that an explicit choice.
-  if (!isLoopbackHost(host) && !state.auth.operatorTokenRequired) {
+  if (!isLoopbackHost(host) && !process.env.WAZIR_API_TOKEN?.trim()) {
     if (process.env.WAZIR_ALLOW_UNAUTHENTICATED !== '1') {
       console.error(`wazir-api: refusing to bind ${host}:${port} without WAZIR_API_TOKEN (set it, or WAZIR_ALLOW_UNAUTHENTICATED=1 to override)`);
       process.exit(2);
     }
     console.warn(`wazir-api: WARNING — listening on ${host}:${port} with no operator token; anyone on the network can dispatch work`);
+  }
+  if (!isLoopbackHost(host) && !state.auth.registrationToken && process.env.WAZIR_ALLOW_UNAUTHENTICATED !== '1') {
+    console.error(`wazir-api: refusing to bind ${host}:${port} without WAZIR_REGISTRATION_TOKEN (set it, or WAZIR_ALLOW_UNAUTHENTICATED=1 to override)`);
+    process.exit(2);
   }
   if (!state.auth.registrationToken) {
     console.warn('wazir-api: WAZIR_REGISTRATION_TOKEN not set; any client may register new computers');

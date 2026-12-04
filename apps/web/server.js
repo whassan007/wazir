@@ -271,7 +271,13 @@ async function proxy(req, res) {
       res.end(JSON.stringify({ error: `api unreachable: ${error.message}` }));
     });
 
-    upstream.setTimeout(30_000, () => upstream.destroy(new Error('API request timed out')));
+    const isSse =
+      String(req.headers.accept ?? '').includes('text/event-stream') ||
+      String(req.url ?? '').includes('/events') ||
+      String(req.url ?? '').includes('/stream');
+    if (!isSse) {
+      upstream.setTimeout(30_000, () => upstream.destroy(new Error('API request timed out')));
+    }
     res.on('close', () => {
       if (!res.writableEnded) upstream.destroy();
     });
@@ -335,7 +341,13 @@ const server = http.createServer((req, res) => {
     publicReal = path.resolve(PUBLIC);
   }
 
-  let relativeTarget = (decodedPath === '/' ? 'index.html' : decodedPath).replace(/^[/\\]+/, '');
+  const isControlCenterSpa =
+    decodedPath === '/control-center' ||
+    (decodedPath.startsWith('/control-center/') && !path.extname(decodedPath));
+  let relativeTarget = (isControlCenterSpa
+    ? 'control-center/index.html'
+    : decodedPath === '/' ? 'index.html' : decodedPath
+  ).replace(/^[/\\]+/, '');
   let candidatePath = path.resolve(publicReal, relativeTarget);
   const relToPublic = path.relative(publicReal, candidatePath);
   if (relToPublic.startsWith('..') || path.isAbsolute(relToPublic)) {
