@@ -1,9 +1,12 @@
+import AppKit
 import Charts
 import SwiftUI
 import WazirControlCenterCore
 
 struct OptimizationLabView: View {
     @Bindable var store: ControlCenterStore
+    @State private var diagFilter: String = "all" // all | critical | hotspots
+    @State private var copiedFixId: String?
 
     private let goals = [
         ("balanced", "Balanced"),
@@ -126,9 +129,19 @@ struct OptimizationLabView: View {
     @ViewBuilder
     private func failureDiagnosticsSection(_ diag: FailureDiagnosticsDTO) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("HIGH FAILURE RATE ROOT-CAUSE DIAGNOSIS & FIX PLAYBOOK")
-                .font(.subheadline.bold())
-                .foregroundStyle(StudioTheme.statusWarning)
+            HStack {
+                Text("HIGH FAILURE RATE ROOT-CAUSE DIAGNOSIS & FIX PLAYBOOK")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(StudioTheme.statusWarning)
+                Spacer()
+                Picker("Filter", selection: $diagFilter) {
+                    Text("All Issues").tag("all")
+                    Text("Critical Only").tag("critical")
+                    Text("Model Hotspots").tag("hotspots")
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 280)
+            }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 185), spacing: 10)], spacing: 10) {
                 diagKpi("Overall Failure Rate", "\(Int((diag.overallFailureRate * 100).rounded()))%", "\(diag.totalFailed)/\(diag.totalRuns) runs", StudioTheme.statusCritical)
@@ -162,8 +175,13 @@ struct OptimizationLabView: View {
                 }
                 .studioCard()
 
-                ForEach(diag.rootCauses.prefix(6)) { rc in
-                    rootCauseCard(rc)
+                let shownCauses = diagFilter == "critical"
+                    ? diag.rootCauses.filter { $0.severity == "critical" }
+                    : diag.rootCauses
+                if diagFilter != "hotspots" {
+                    ForEach(shownCauses.prefix(6)) { rc in
+                        rootCauseCard(rc)
+                    }
                 }
             }
 
@@ -227,16 +245,49 @@ struct OptimizationLabView: View {
                     .cornerRadius(5)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("How to fix:")
-                    .font(.caption2.bold())
-                    .foregroundStyle(StudioTheme.statusHealthy)
-                ForEach(rc.recommendedFixes, id: \.self) { fix in
-                    Label(fix, systemImage: "checkmark.circle")
-                        .font(.caption2)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Label("HOW TO FIX — STEP-BY-STEP GUIDE", systemImage: "wrench.and.screwdriver.fill")
+                        .font(.caption.bold())
+                        .foregroundStyle(StudioTheme.statusHealthy)
+                    Spacer()
+                    Text(rc.expectedImpact)
+                        .font(.caption2.bold())
+                        .foregroundStyle(StudioTheme.statusHealthy)
+                }
+                ForEach(Array(rc.recommendedFixes.enumerated()), id: \.offset) { idx, fix in
+                    Text("\(idx + 1). \(fix)")
+                        .font(.caption)
                         .foregroundStyle(StudioTheme.textPrimary)
                 }
+                if let snippet = rc.fixSnippet, !snippet.isEmpty {
+                    HStack(spacing: 8) {
+                        Text(snippet)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(StudioTheme.accentCyan)
+                            .lineLimit(2)
+                        Spacer()
+                        Button(copiedFixId == rc.id ? "Copied" : "Copy Fix") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(snippet, forType: .string)
+                            copiedFixId = rc.id
+                            Task {
+                                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                                if copiedFixId == rc.id { copiedFixId = nil }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(8)
+                    .background(StudioTheme.canvasBg.opacity(0.6))
+                    .cornerRadius(6)
+                }
             }
+            .padding(10)
+            .background(StudioTheme.statusHealthy.opacity(0.08))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(StudioTheme.statusHealthy.opacity(0.35), lineWidth: 1))
+            .cornerRadius(8)
 
             HStack {
                 Text("Affected: \(rc.topTasks.joined(separator: ", ")) · \(rc.topMachines.joined(separator: ", "))")
@@ -244,8 +295,12 @@ struct OptimizationLabView: View {
                     .foregroundStyle(StudioTheme.textSecondary)
                     .lineLimit(1)
                 Spacer()
-                Button("Ask AI") {
-                    store.openAnalystWithContext(rc.title, prompt: "How do we eliminate '\(rc.title)' causing \(rc.failureCount) failures?")
+                Button("Ask AI How to Fix") {
+                    store.openAnalystWithContext(
+                        rc.title,
+                        prompt: "Give me an exact step-by-step fix for '\(rc.title)' affecting \(rc.topModels.joined(separator: ", "))",
+                        mode: "failure"
+                    )
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

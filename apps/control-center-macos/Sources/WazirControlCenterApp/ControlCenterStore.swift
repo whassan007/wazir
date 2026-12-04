@@ -168,6 +168,9 @@ final class ControlCenterStore {
     var studioEdges: [StudioEdgeDTO] = []
     var studioValidation: StudioGraphValidationDTO?
     var analystQuestion: String = ""
+    var selectedAnalystMode: String = "failure"
+    var isAskingAnalyst: Bool = false
+    var analystError: String? = nil
     var analystAnswer: AnalystAnswerDTO?
     var inspectorTitle: String = "Inspector"
     var inspectorJSON: String = "Select any node, flow, machine, or run to inspect."
@@ -733,11 +736,12 @@ final class ControlCenterStore {
         await analyzeOptimizationGoal(selectedOptimizationGoal)
     }
 
-    func openAnalystWithContext(_ label: String, prompt: String) {
+    func openAnalystWithContext(_ label: String, prompt: String, mode: String? = nil) {
+        if let mode { selectedAnalystMode = mode }
         analystContextLabel = label
         analystQuestion = prompt
         selectedNavigationItem = .analyst
-        Task { await askAnalyst() }
+        Task { await askAnalyst(mode: mode) }
     }
 
     func extractLocalSetup() async {
@@ -851,12 +855,41 @@ final class ControlCenterStore {
         }
     }
 
-    func askAnalyst() async {
-        let q = analystQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return }
+    func askAnalyst(mode: String? = nil) async {
+        let activeMode = mode ?? selectedAnalystMode
+        var q = analystQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty {
+            switch activeMode {
+            case "failure": q = "Why are runs failing and how do we fix the top failure causes?"
+            case "model": q = "Which models perform best across task types?"
+            case "performance": q = "What are our throughput (tok/s) leaders and latency bottlenecks?"
+            case "cost", "context": q = "Which projects consume and waste the most tokens?"
+            default: q = "Summarize fleet health, productivity, and top recommended fixes."
+            }
+            analystQuestion = q
+        }
+        isAskingAnalyst = true
+        analystError = nil
+        defer { isAskingAnalyst = false }
         do {
-            analystAnswer = try await client?.askAnalyst(question: q)
+            let activeClient: ControlPlaneClient
+            if let existing = client {
+                activeClient = existing
+            } else {
+                let config = try ControlPlaneConfiguration.resolveDefault()
+                let created = ControlPlaneClient(configuration: config)
+                self.client = created
+                activeClient = created
+            }
+            analystAnswer = try await activeClient.askAnalyst(
+                question: q,
+                mode: activeMode,
+                projectId: selectedProject,
+                contextObject: analystContextLabel
+            )
+            lastSuccessfulRequestAt = Date()
         } catch {
+            analystError = error.localizedDescription
             writeLog("askAnalyst failed: \(error.localizedDescription)")
         }
     }

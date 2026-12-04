@@ -4,19 +4,18 @@ import WazirControlCenterCore
 
 struct AiAnalystView: View {
     @Bindable var store: ControlCenterStore
-    @State private var selectedMode: String = "infrastructure"
 
     private let modes = [
-        ("infrastructure", "Infrastructure"), ("performance", "Performance"), ("model", "Model"),
-        ("context", "Context"), ("cost", "Cost"), ("failure", "Failure"),
+        ("failure", "Failure"), ("model", "Model"), ("performance", "Performance"),
+        ("infrastructure", "Infrastructure"), ("cost", "Cost"), ("context", "Context"),
         ("orchestration", "Orchestration"), ("quality", "Quality"), ("executive", "Executive")
     ]
 
     private let quickQuestions = [
-        "Which project consumes the most tokens?",
-        "Which machine is my most productive worker?",
-        "Why are some runs failing?",
-        "How can I reduce execution time?"
+        "Why are runs failing and how do I fix them?",
+        "Which models perform best by task type?",
+        "Which project wastes the most tokens?",
+        "What are my fastest models (tok/s)?"
     ]
 
     var body: some View {
@@ -27,16 +26,16 @@ struct AiAnalystView: View {
                         Text("WAZIR AI INFRASTRUCTURE COPILOT")
                             .font(.headline)
                             .foregroundStyle(StudioTheme.textPrimary)
-                        Text("Proactive intelligence briefing, anomaly detection, and evidence-cited analysis")
+                        Text("Proactive intelligence briefing, root-cause failure diagnosis, and evidence-cited fixes")
                             .font(.caption)
                             .foregroundStyle(StudioTheme.textSecondary)
                     }
                     Spacer()
-                    Picker("Mode", selection: $selectedMode) {
+                    Picker("Mode", selection: $store.selectedAnalystMode) {
                         ForEach(modes, id: \.0) { m in Text(m.1).tag(m.0) }
                     }
                     .pickerStyle(.menu)
-                    .frame(width: 150)
+                    .frame(width: 155)
                 }
 
                 if let ctx = store.analystContextLabel {
@@ -59,12 +58,22 @@ struct AiAnalystView: View {
                 // Natural-Language Query Bar
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        TextField("Ask about machines, models, projects, latency, or failures...", text: $store.analystQuestion)
+                        TextField("Ask about failures, models, tok/s, projects, or fixes (leave blank for mode summary)...", text: $store.analystQuestion)
                             .textFieldStyle(.roundedBorder)
-                        Button("Analyze") {
+                            .onSubmit {
+                                Task { await store.askAnalyst() }
+                            }
+                        Button {
                             Task { await store.askAnalyst() }
+                        } label: {
+                            if store.isAskingAnalyst {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text("Analyze")
+                            }
                         }
                         .buttonStyle(.borderedProminent)
+                        .disabled(store.isAskingAnalyst)
                     }
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -81,11 +90,30 @@ struct AiAnalystView: View {
                 }
                 .studioCard()
 
+                if let err = store.analystError {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(StudioTheme.statusCritical)
+                        Text("Analysis failed: \(err)").font(.caption).foregroundStyle(StudioTheme.statusCritical)
+                        Spacer()
+                        Button("Retry") { Task { await store.askAnalyst() } }.buttonStyle(.bordered).controlSize(.small)
+                    }
+                    .studioCard()
+                }
+
                 if let ans = store.analystAnswer {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(ans.summary)
-                            .font(.subheadline.bold())
-                            .foregroundStyle(StudioTheme.textPrimary)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text(ans.summary)
+                                .font(.callout.bold())
+                                .foregroundStyle(StudioTheme.textPrimary)
+                            Spacer()
+                            if let period = ans.measurementPeriod {
+                                Text(period)
+                                    .font(.caption2)
+                                    .foregroundStyle(StudioTheme.textSecondary)
+                            }
+                        }
+
                         if let chart = ans.chartSpec, !chart.items.isEmpty {
                             Text(chart.title).font(.caption.bold()).foregroundStyle(StudioTheme.textSecondary)
                             Chart(chart.items) { item in
@@ -95,12 +123,48 @@ struct AiAnalystView: View {
                                 )
                                 .foregroundStyle(StudioTheme.accentPrimary)
                             }
-                            .frame(height: CGFloat(min(8, chart.items.count) * 26 + 30))
+                            .frame(height: CGFloat(min(8, chart.items.count) * 28 + 32))
                         }
+
+                        if let fixes = ans.remediationSteps, !fixes.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Label("Recommended Fixes", systemImage: "wrench.and.screwdriver.fill")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(StudioTheme.statusHealthy)
+                                ForEach(Array(fixes.enumerated()), id: \.offset) { idx, step in
+                                    Text("\(idx + 1). \(step)")
+                                        .font(.caption)
+                                        .foregroundStyle(StudioTheme.textPrimary)
+                                }
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(StudioTheme.statusHealthy.opacity(0.10))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(StudioTheme.statusHealthy.opacity(0.35), lineWidth: 1))
+                            .cornerRadius(8)
+                        }
+
                         ForEach(ans.claims) { c in
                             Label("\(c.text) (\(c.evidenceCount) records)", systemImage: "checkmark.circle.fill")
                                 .font(.caption)
                                 .foregroundStyle(StudioTheme.accentCyan)
+                        }
+
+                        HStack {
+                            if let target = ans.targetWorkspace,
+                               let nav = ControlCenterStore.NavigationItem(rawValue: target) {
+                                Button("Open \(nav.title) →") {
+                                    store.selectedNavigationItem = nav
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                            Spacer()
+                            Button("Inspect Raw Evidence") {
+                                store.inspect(title: "AI Analyst: \(ans.question)", value: ans)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                         }
                     }
                     .studioCard()

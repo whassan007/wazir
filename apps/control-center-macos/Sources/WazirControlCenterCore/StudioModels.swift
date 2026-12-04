@@ -42,15 +42,47 @@ public struct SankeyNodeDTO: Codable, Sendable, Identifiable {
     public let tokens: Int
 }
 
+public struct SankeySampleRunDTO: Codable, Sendable, Identifiable {
+    public let id: String
+    public let projectId: String
+    public let objective: String
+    public let status: String
+    public let machineId: String
+    public let modelId: String
+    public let pattern: String
+    public let tokens: Int
+    public let durationMs: Double?
+    public let error: String?
+    public let createdAt: String
+}
+
+public struct SankeyFailureReasonDTO: Codable, Sendable, Identifiable {
+    public var id: String { category }
+    public let category: String
+    public let title: String
+    public let count: Int
+    public let wastedTokens: Int
+    public let fix: String
+}
+
 public struct SankeyLinkDTO: Codable, Sendable, Identifiable {
     public let id: String
     public let source: String
     public let target: String
+    public let sourceLabel: String?
+    public let targetLabel: String?
     public let value: Double
     public let attempts: Int
+    public let succeeded: Int?
     public let tokens: Int
+    public let inputTokens: Int?
+    public let outputTokens: Int?
+    public let wastedTokens: Int?
     public let avgLatencyMs: Double
+    public let avgOutputTps: Double?
     public let failures: Int
+    public let topFailureReasons: [SankeyFailureReasonDTO]?
+    public let sampleRuns: [SankeySampleRunDTO]?
 }
 
 public struct SankeyResultDTO: Codable, Sendable {
@@ -182,8 +214,13 @@ public struct AnalystChartSpecDTO: Codable, Sendable {
 public struct AnalystAnswerDTO: Codable, Sendable {
     public let question: String
     public let summary: String
+    public let directAnswer: String?
     public let claims: [AnalystClaimDTO]
     public let chartSpec: AnalystChartSpecDTO?
+    public let measurementPeriod: String?
+    public let recommendedAction: String?
+    public let remediationSteps: [String]?
+    public let targetWorkspace: String?
     public let generatedAt: String
 }
 
@@ -244,12 +281,18 @@ extension ControlPlaneClient {
         return try await performRequest(url: url, method: "POST", body: body, requiresAuth: true, timeout: configuration.requestTimeout)
     }
     
-    public func askAnalyst(question: String) async throws -> AnalystAnswerDTO {
+    public func askAnalyst(question: String, mode: String? = nil, projectId: String? = nil, contextObject: String? = nil) async throws -> AnalystAnswerDTO {
         let url = try configuration.controlCenterURL(
             pathSegments: ["analyst", "ask"],
             queryItems: []
         )
-        let body = try encoder.encode(["question": question])
+        struct AskBody: Encodable {
+            let question: String
+            let mode: String?
+            let projectId: String?
+            let contextObject: String?
+        }
+        let body = try encoder.encode(AskBody(question: question, mode: mode, projectId: projectId, contextObject: contextObject))
         return try await performRequest(url: url, method: "POST", body: body, requiresAuth: true, timeout: configuration.requestTimeout)
     }
 

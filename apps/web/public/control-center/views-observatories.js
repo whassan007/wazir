@@ -286,38 +286,44 @@ export async function renderOptimizationView(container, ctx) {
 }
 
 export async function renderAnalystView(container, ctx) {
-  const card = document.createElement('div');
-  card.className = 'card';
-  card.innerHTML = `
-    <div class="card-header">
-      <h3>Analyst</h3>
-    </div>
-    <div class="card-body">
-      <input type="text" id="analyst-question" placeholder="Ask a question...">
-      <button onclick="askAnalyst()">Ask</button>
-      <div id="analyst-response"></div>
+  container.innerHTML = `
+    <div class="chart-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <h3 style="margin:0;">Wazir AI Infrastructure Copilot</h3>
+        <select id="analyst-mode" class="btn">
+          <option value="failure">Failure</option>
+          <option value="model">Model</option>
+          <option value="performance">Performance</option>
+          <option value="infrastructure">Infrastructure</option>
+          <option value="cost">Cost</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:10px;">
+        <input type="text" id="analyst-question" style="flex:1;padding:8px;" placeholder="Ask about failures, models, tok/s, or fixes...">
+        <button id="analyst-ask-btn" class="btn btn-primary">Analyze</button>
+      </div>
+      <div id="analyst-response" style="margin-top:12px;"></div>
     </div>
   `;
-  
-  container.appendChild(card);
-  
-  async function askAnalyst() {
-    const question = document.getElementById('analyst-question').value;
-    const response = await fetch('/api/v1/control-center/analyst/ask', {
+
+  const runAsk = async () => {
+    const mode = container.querySelector('#analyst-mode').value;
+    const input = container.querySelector('#analyst-question');
+    const question = input.value.trim() || `Analyze ${mode} and recommend fixes`;
+    const data = await ctx.api('/api/v1/control-center/analyst/ask', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question })
+      body: JSON.stringify({ question, mode })
     });
-    
-    const data = await response.json();
-    
-    const responseDiv = document.getElementById('analyst-response');
+    const responseDiv = container.querySelector('#analyst-response');
     responseDiv.innerHTML = `
-      <p>${data.answer}</p>
-      ${data.claims ? `<ul>${data.claims.map(claim => `<li>${claim}</li>`).join('')}</ul>` : ''}
-      ${data.chartSpec ? renderBarChart(document.createElement('div'), data.chartSpec) : ''}
+      <p><strong>${data.summary}</strong></p>
+      ${(data.remediationSteps || []).length ? `<ul>${data.remediationSteps.map(s => `<li>${s}</li>`).join('')}</ul>` : ''}
+      ${(data.claims || []).length ? `<ul style="color:var(--text-secondary);font-size:12px;">${data.claims.map(c => `<li>${c.text} (${c.evidenceCount})</li>`).join('')}</ul>` : ''}
     `;
-  }
+  };
+
+  container.querySelector('#analyst-ask-btn')?.addEventListener('click', runAsk);
 }
 
 export async function renderReportsView(container, ctx) {

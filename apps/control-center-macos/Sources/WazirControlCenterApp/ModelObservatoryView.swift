@@ -28,9 +28,9 @@ struct ModelObservatoryView: View {
                         failureDriversCard(diag)
                     }
 
-                    HStack(alignment: .top, spacing: 14) {
-                        tokenConsumptionChart(cat.models)
+                    VStack(spacing: 16) {
                         performanceFrontierChart(cat.models)
+                        tokenConsumptionChart(cat.models)
                     }
 
                     let filtered = cat.models.filter { m in
@@ -182,30 +182,30 @@ struct ModelObservatoryView: View {
             ScrollView(.horizontal, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 4) {
                     // Column Headers
-                    HStack(spacing: 4) {
+                    HStack(spacing: 6) {
                         Text("Model")
-                            .font(.caption2.bold())
+                            .font(.caption.bold())
                             .foregroundStyle(StudioTheme.textSecondary)
-                            .frame(width: 175, alignment: .leading)
+                            .frame(width: 220, alignment: .leading)
                         ForEach(taskTypes, id: \.self) { task in
                             Text(task)
-                                .font(.caption2.bold())
+                                .font(.caption.bold())
                                 .foregroundStyle(StudioTheme.textPrimary)
-                                .frame(width: 84, alignment: .center)
+                                .frame(width: 114, alignment: .center)
                                 .lineLimit(1)
                         }
                     }
-                    .padding(.bottom, 2)
+                    .padding(.bottom, 4)
 
                     ForEach(modelOrder, id: \.self) { modelName in
                         let entry = models.first(where: { $0.canonicalName == modelName })
-                        HStack(spacing: 4) {
+                        HStack(spacing: 6) {
                             Button {
                                 if let entry { store.inspect(title: entry.canonicalName, value: entry) }
                             } label: {
-                                HStack(spacing: 4) {
+                                HStack(spacing: 6) {
                                     Text(entry?.shortName ?? shorten(modelName))
-                                        .font(.caption2.bold())
+                                        .font(.caption.bold())
                                         .foregroundStyle(StudioTheme.textPrimary)
                                         .lineLimit(1)
                                     Spacer()
@@ -215,7 +215,7 @@ struct ModelObservatoryView: View {
                                             .foregroundStyle(StudioTheme.textSecondary)
                                     }
                                 }
-                                .frame(width: 175, alignment: .leading)
+                                .frame(width: 220, alignment: .leading)
                             }
                             .buttonStyle(.plain)
 
@@ -223,10 +223,10 @@ struct ModelObservatoryView: View {
                                 if let cell = cellMap["\(modelName)::\(task)"] {
                                     heatmapCellButton(cell, maxTokens: maxTokens, maxTps: maxTps, maxAttempts: maxAttempts)
                                 } else {
-                                    RoundedRectangle(cornerRadius: 5)
+                                    RoundedRectangle(cornerRadius: 7)
                                         .fill(StudioTheme.panelBg.opacity(0.45))
-                                        .frame(width: 84, height: 36)
-                                        .overlay(Text("—").font(.caption2).foregroundStyle(StudioTheme.textSecondary.opacity(0.4)))
+                                        .frame(width: 114, height: 54)
+                                        .overlay(Text("—").font(.caption).foregroundStyle(StudioTheme.textSecondary.opacity(0.4)))
                                 }
                             }
                         }
@@ -274,20 +274,20 @@ struct ModelObservatoryView: View {
         return Button {
             store.inspect(title: "\(cell.shortModel) · \(cell.taskType)", value: cell)
         } label: {
-            VStack(spacing: 1) {
+            VStack(spacing: 3) {
                 Text(primary)
-                    .font(.caption2.bold().monospacedDigit())
+                    .font(.callout.bold().monospacedDigit())
                     .foregroundStyle(StudioTheme.textPrimary)
                     .lineLimit(1)
                 Text(secondary)
-                    .font(.system(size: 9).monospacedDigit())
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(StudioTheme.textSecondary)
                     .lineLimit(1)
             }
-            .frame(width: 84, height: 36)
+            .frame(width: 114, height: 54)
             .background(color)
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(StudioTheme.borderSubtle.opacity(0.6), lineWidth: 1))
-            .cornerRadius(5)
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(StudioTheme.borderSubtle.opacity(0.7), lineWidth: 1))
+            .cornerRadius(7)
         }
         .buttonStyle(.plain)
     }
@@ -340,7 +340,7 @@ struct ModelObservatoryView: View {
                     "Input": StudioTheme.accentPrimary,
                     "Output": StudioTheme.accentCyan
                 ])
-                .frame(height: CGFloat(max(160, top.count * 26 + 32)))
+                .frame(height: CGFloat(max(260, top.count * 34 + 40)))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -379,16 +379,16 @@ struct ModelObservatoryView: View {
                         x: .value(frontierXAxis == "tps" ? "Output tok/s" : "Total Tokens (K)", xVal),
                         y: .value("Success %", (m.successRate ?? 0) * 100)
                     )
-                    .symbolSize(max(45, min(280, Double(m.attempts) * 1.4)))
+                    .symbolSize(max(90, min(420, Double(m.attempts) * 1.8)))
                     .foregroundStyle(by: .value("Family", m.family))
                     .annotation(position: .top) {
                         Text(m.shortName ?? shorten(m.canonicalName))
-                            .font(.system(size: 9))
+                            .font(.caption2)
                             .foregroundStyle(StudioTheme.textSecondary)
                     }
                 }
                 .chartYScale(domain: 0...105)
-                .frame(height: 210)
+                .frame(height: 330)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.7.2 — 2026-12-03
+
+**Release**: `v0.7.2`
+**Theme**: Interactive Sankey Flow & Failed Analysis, Larger Models Performance Visuals, Actionable Optimization Fix Guides, and Working AI Analyst
+
+- **Interactive Sankey Flow & Failed Analysis (`SankeyCanvasView.swift`, `intelligenceV7Service.ts`, `viz-sankey.js`)**:
+  - Made Sankey flow lines and nodes interactive with hover tooltips and click-to-inspect drill-down showing what happened on the selected path (`sampleRuns`, tokens, `tok/s`, latency, and failure reasons).
+  - Added clickable `Failed` KPI card & `Failed` node drill-down revealing scoped root-cause failure analysis and concrete fixes.
+- **Models Performance Visuals (`ModelObservatoryView.swift`)**:
+  - Enlarged the Model × Task Type Performance Matrix cells (`114×54`) and promoted the Model Performance Frontier (`height: 330`) and Token Consumption charts to full-width cards.
+- **Optimization Lab Fix Guides (`OptimizationLabView.swift`, `failureDiagnosticsService.ts`)**:
+  - Added step-by-step "HOW TO FIX" playbooks, copyable `fixSnippet` commands/policies, and `All Issues` / `Critical Only` / `Model Hotspots` filtering.
+- **AI Analyst Copilot (`AiAnalystView.swift`, `ControlCenterStore.swift`, `aiAnalystService.ts`)**:
+  - Fixed the Analyze button so it always runs (auto-filling a mode-appropriate prompt when blank, surfacing errors, and sending `mode`/`projectId`/`contextObject`), and added `remediationSteps` + workspace deep-links.
+
 ## v0.7.1 — 2026-12-03
 
 **Release**: `v0.7.1`

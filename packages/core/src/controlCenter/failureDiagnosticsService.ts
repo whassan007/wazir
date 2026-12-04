@@ -16,6 +16,7 @@ export interface FailureRootCause {
   sampleErrors: string[];
   whyItHappens: string;
   recommendedFixes: string[];
+  fixSnippet: string;
   expectedImpact: string;
 }
 
@@ -65,6 +66,7 @@ interface CauseMeta {
   title: string;
   whyItHappens: string;
   recommendedFixes: string[];
+  fixSnippet: string;
   expectedImpact: string;
 }
 
@@ -78,6 +80,7 @@ const CAUSE_META: Record<string, CauseMeta> = {
       'Verify node_modules/.bin/tsc and workspace dependencies during worker preflight before dispatching build/coding shards.',
       'Enable a single automatic tsc --noEmit repair turn with compiler diagnostics before marking a run failed.',
     ],
+    fixSnippet: 'wa doctor --json && npm run typecheck  # Preflight tsc on workers; inject target file interfaces & enable 1-turn tsc --noEmit auto-repair',
     expectedImpact: 'Eliminates ~25% of coding failures and prevents wasted multi-turn retries.',
   },
   verification_gate_failure: {
@@ -89,6 +92,7 @@ const CAUSE_META: Record<string, CauseMeta> = {
       'Include a working repo test/fixture exemplar and exact gate assertions in the prompt.',
       'Log the specific failing gate assertion into cc_runs.error instead of generic FAILED_GATE.',
     ],
+    fixSnippet: '# In ~/Code/llm-fleet.json: route test_generation/coding to higher-pass models (e.g. qwen3-coder-next) & include a passing fixture example in prompt',
     expectedImpact: 'Reclaims up to 1.0M+ wasted tokens from blind gate retries.',
   },
   patch_format_mismatch: {
@@ -100,6 +104,7 @@ const CAUSE_META: Record<string, CauseMeta> = {
       'Prefer line-numbered or scoped edit formats over brittle verbatim SEARCH/REPLACE blocks for 30B local models.',
       'Auto-retry once on INVALID_PATCH by feeding back the exact surrounding lines from disk.',
     ],
+    fixSnippet: '# Re-read target file slice immediately before edit; prefer line-numbered edits over verbatim SEARCH/REPLACE for 30B local models',
     expectedImpact: 'Recovers malformed-patch runs in 1 targeted turn instead of failing.',
   },
   e2e_or_test_assertion_failure: {
@@ -111,6 +116,7 @@ const CAUSE_META: Record<string, CauseMeta> = {
       'Quarantine flaky WebKit/Firefox specs with 1 bounded retry and artifact trace capture.',
       'Strip ANSI escape codes when ingesting test stderr into the control plane ledger.',
     ],
+    fixSnippet: 'npx playwright test --retries=1 --trace=on-first-retry  # Quarantine flaky WebKit/Firefox specs separately from LLM scoring',
     expectedImpact: 'Prevents deterministic test flakiness from skewing LLM model reliability metrics.',
   },
   endpoint_connectivity_or_timeout: {
@@ -121,6 +127,7 @@ const CAUSE_META: Record<string, CauseMeta> = {
       'Enable pre-dispatch health probes and a 60s circuit breaker that automatically fails over to healthy online nodes.',
       'Align request timeout budgets with cold-load latency for 30B+ models or keep primary models preloaded.',
     ],
+    fixSnippet: 'wa fleet discover && curl -sf http://<worker>:11434/api/tags  # Enable 60s circuit breaker & failover to online nodes',
     expectedImpact: 'Near-zero connection-refused failures when any healthy node is online.',
   },
   routing_or_escalation_policy: {
@@ -131,6 +138,7 @@ const CAUSE_META: Record<string, CauseMeta> = {
       'Configure bounded local queueing with backoff when qualified workers are temporarily busy instead of immediate hard failure.',
       'Pass an explicit valid escalation reason enum whenever policy permits fallback escalation.',
     ],
+    fixSnippet: '# Enable local queue backoff when workers are busy, or pass explicit escalation_reason enum',
     expectedImpact: 'Eliminates policy-guard rejections during transient worker saturation.',
   },
   sandbox_path_policy_violation: {
@@ -141,6 +149,7 @@ const CAUSE_META: Record<string, CauseMeta> = {
       'List allowed_paths prominently at the top of the prompt and reject invalid target paths before applying edits.',
       'Verify directory vs file glob conventions in task contracts (e.g. directory prefix vs exact file path).',
     ],
+    fixSnippet: '# Pin allowed_paths at top of system prompt and pre-validate edit target paths before write',
     expectedImpact: 'Stops avoidable sandbox rejections on scoped file tasks.',
   },
   empty_model_output: {
@@ -151,6 +160,7 @@ const CAUSE_META: Record<string, CauseMeta> = {
       'Demote or exclude models with 100% empty-output / failure rates (e.g. tiny models) from coding pools.',
       'Add a stop-token / max-tokens sanity check and fallback to a verified coder model on empty response.',
     ],
+    fixSnippet: '# Exclude 0%-pass / empty-output models (e.g. inkling-2-mini) from coding pools in ~/Code/llm-fleet.json',
     expectedImpact: 'Removes zero-output runs from critical coding pipelines.',
   },
   unlogged_error: {
@@ -161,6 +171,7 @@ const CAUSE_META: Record<string, CauseMeta> = {
       'Wrap all worker runners so exit code + tail of stderr is always written to cc_runs.error.',
       'Require canonical machine_id and model_id attribution on every ledger ingestion event.',
     ],
+    fixSnippet: '# Wrap worker executors to capture exit code + tail -n 30 stderr into cc_runs.error and require canonical machine_id/model_id',
     expectedImpact: 'Gives 100% root-cause visibility across all future failed runs.',
   },
   other_execution_error: {
@@ -170,9 +181,14 @@ const CAUSE_META: Record<string, CauseMeta> = {
     recommendedFixes: [
       'Inspect sample error traces in the Runs & Replay tab and add explicit preflight guards for recurring signatures.',
     ],
+    fixSnippet: '# Inspect failing run traces in Runs & Replay and add preflight guards for recurring signatures',
     expectedImpact: 'Reduces long-tail runtime exceptions.',
   },
 };
+
+export function getFailureCauseMeta(category: string): CauseMeta {
+  return CAUSE_META[category] ?? CAUSE_META.other_execution_error;
+}
 
 export function classifyFailureError(error?: string | null, _pattern?: string | null, modelId?: string | null): string {
   const err = (error || '').trim();
@@ -312,6 +328,7 @@ export class FailureDiagnosticsService {
           sampleErrors: ca.samples,
           whyItHappens: meta.whyItHappens,
           recommendedFixes: meta.recommendedFixes,
+          fixSnippet: meta.fixSnippet,
           expectedImpact: meta.expectedImpact,
         };
       })

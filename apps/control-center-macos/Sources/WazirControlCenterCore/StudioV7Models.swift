@@ -61,7 +61,10 @@ public struct SankeyV7NodeDTO: Codable, Sendable, Identifiable {
     public let successCount: Int
     public let failureCount: Int
     public let tokens: Int
+    public let wastedTokens: Int?
     public let foldedCount: Int?
+    public let topFailureReasons: [SankeyFailureReasonDTO]?
+    public let sampleRuns: [SankeySampleRunDTO]?
 }
 
 public struct SankeyV7ResultDTO: Codable, Sendable {
@@ -75,6 +78,7 @@ public struct SankeyV7ResultDTO: Codable, Sendable {
     public let summary: SankeySummaryDTO
     public let nodes: [SankeyV7NodeDTO]
     public let links: [SankeyLinkDTO]
+    public let failureAnalysis: FailureDiagnosticsDTO?
 }
 
 public struct ExecutiveKPIsDTO: Codable, Sendable {
@@ -339,6 +343,7 @@ public struct FailureRootCauseDTO: Codable, Sendable, Identifiable {
     public let sampleErrors: [String]
     public let whyItHappens: String
     public let recommendedFixes: [String]
+    public let fixSnippet: String?
     public let expectedImpact: String
 }
 

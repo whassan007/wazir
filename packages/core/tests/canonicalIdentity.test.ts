@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { ControlCenterStore, CanonicalIdentityService, ModelCatalogService, FailureDiagnosticsService } from '../src/controlCenter/index.js';
+import { ControlCenterStore, CanonicalIdentityService, ModelCatalogService, FailureDiagnosticsService, IntelligenceV7Service, AiAnalystService } from '../src/controlCenter/index.js';
 
 describe('CanonicalIdentityService & ModelCatalogService', () => {
   let tempDir: string;
@@ -127,5 +127,16 @@ describe('CanonicalIdentityService & ModelCatalogService', () => {
     expect(tsCause?.sampleErrors[0]).toBe("error TS2339: Property 'cityId' does not exist");
     expect(diag.hotspots[0]?.model).toBe('qwen3-coder:30b');
     expect(diag.hotspots[0]?.taskType).toBe('Coding');
+
+    const v7 = new IntelligenceV7Service(store);
+    const sankey = v7.buildSankeyV7({ perspective: 'project', windowHours: 0 });
+    expect(sankey.failureAnalysis.totalFailed).toBe(7);
+    expect(sankey.links.some(l => (l.sampleRuns?.length ?? 0) > 0)).toBe(true);
+    expect(sankey.links.some(l => (l.topFailureReasons?.length ?? 0) > 0)).toBe(true);
+
+    const analyst = new AiAnalystService(store);
+    const ans = analyst.answerQuestion('Why are runs failing?', { mode: 'failure' });
+    expect(ans.remediationSteps.length).toBeGreaterThan(0);
+    expect(ans.targetWorkspace).toBe('optimization');
   });
 });

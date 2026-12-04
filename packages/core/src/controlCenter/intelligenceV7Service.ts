@@ -2,7 +2,7 @@ import type { ControlCenterStore, ControlCenterRunRecord } from './controlCenter
 import { CanonicalIdentityService } from './canonicalIdentityService.js';
 import { ModelCatalogService } from './modelCatalogService.js';
 import { EndpointObservatoryService } from './endpointObservatoryService.js';
-import { FailureDiagnosticsService } from './failureDiagnosticsService.js';
+import { FailureDiagnosticsService, classifyFailureError, getFailureCauseMeta, stripAnsi } from './failureDiagnosticsService.js';
 import { EXECUTION_PATTERNS } from './executionPatterns.js';
 
 export type SankeyPerspective = 'fleet' | 'project' | 'orchestration' | 'verification' | 'failure';
@@ -146,8 +146,40 @@ export class IntelligenceV7Service {
       topSets.push(new Set(sorted.slice(0, maxPerCol).map(([k]) => k)));
     }
 
-    const nodeMap = new Map<string, { id: string; label: string; column: number; category: string; value: number; successCount: number; failureCount: number; tokens: number; foldedCount: number }>();
-    const linkMap = new Map<string, { id: string; source: string; target: string; value: number; attempts: number; tokens: number; avgLatencyMs: number; failures: number }>();
+    const nodeMap = new Map<string, {
+      id: string;
+      label: string;
+      column: number;
+      category: string;
+      value: number;
+      successCount: number;
+      failureCount: number;
+      tokens: number;
+      wastedTokens: number;
+      foldedCount: number;
+      causeCounts: Map<string, { count: number; wastedTokens: number }>;
+      sampleRuns: Array<{ id: string; projectId: string; objective: string; status: string; machineId: string; modelId: string; pattern: string; tokens: number; durationMs: number | null; error: string | null; createdAt: string }>;
+    }>();
+    const linkMap = new Map<string, {
+      id: string;
+      source: string;
+      target: string;
+      sourceLabel: string;
+      targetLabel: string;
+      value: number;
+      attempts: number;
+      succeeded: number;
+      tokens: number;
+      inputTokens: number;
+      outputTokens: number;
+      wastedTokens: number;
+      avgLatencyMs: number;
+      tpsSum: number;
+      tpsCount: number;
+      failures: number;
+      causeCounts: Map<string, { count: number; wastedTokens: number }>;
+      sampleRuns: Array<{ id: string; projectId: string; objective: string; status: string; machineId: string; modelId: string; pattern: string; tokens: number; durationMs: number | null; error: string | null; createdAt: string }>;
+    }>();
 
     let succeeded = 0;
     let failed = 0;
@@ -180,23 +212,55 @@ export class IntelligenceV7Service {
         peakOutputTps = peakOutputTps === null ? effTps : Math.max(peakOutputTps, effTps);
       }
 
+      const failCat = fail ? classifyFailureError(run.error, run.pattern, run.model_id) : null;
+      const sampleRun = {
+        id: run.id,
+        projectId: run.project_id || 'Unattributed Project',
+        objective: (run.objective || '').slice(0, 120),
+        status: run.status,
+        machineId: this.identity.resolveMachineId(run.machine_id),
+        modelId: run.model_id || 'unknown',
+        pattern: run.pattern || 'orchestrator',
+        tokens: tok,
+        durationMs: run.duration_ms ?? null,
+        error: run.error ? stripAnsi(run.error) : null,
+        createdAt: run.created_at,
+      };
+
       const nodeIds: string[] = [];
+      const nodeLabels: string[] = [];
       for (let c = 0; c < cols.length; c++) {
         const rawLbl = cols[c]!;
         const kept = topSets[c]!.has(rawLbl);
+        const displayLbl = kept ? rawLbl : 'Other';
         const lbl = kept ? rawLbl : `Other (c${c})`;
         const id = `c${c}:${lbl}`;
         nodeIds.push(id);
+        nodeLabels.push(displayLbl);
         let n = nodeMap.get(id);
         if (!n) {
-          n = { id, label: kept ? rawLbl : 'Other', column: c, category: c === cols.length - 1 ? 'outcome' : (c === 0 ? 'source' : 'stage'), value: 0, successCount: 0, failureCount: 0, tokens: 0, foldedCount: 0 };
+          n = { id, label: displayLbl, column: c, category: c === cols.length - 1 ? 'outcome' : (c === 0 ? 'source' : 'stage'), value: 0, successCount: 0, failureCount: 0, tokens: 0, wastedTokens: 0, foldedCount: 0, causeCounts: new Map(), sampleRuns: [] };
           nodeMap.set(id, n);
         }
         n.value += weight;
         if (ok) n.successCount += 1;
-        if (fail) n.failureCount += 1;
+        if (fail) {
+          n.failureCount += 1;
+          n.wastedTokens += tok;
+          if (failCat) {
+            const cc = n.causeCounts.get(failCat) ?? { count: 0, wastedTokens: 0 };
+            cc.count += 1;
+            cc.wastedTokens += tok;
+            n.causeCounts.set(failCat, cc);
+          }
+        }
         n.tokens += tok;
         if (!kept) n.foldedCount += 1;
+        if (n.sampleRuns.length < 8) {
+          n.sampleRuns.push(sampleRun);
+        } else if (fail && n.sampleRuns.every(sr => isSuccess(sr.status))) {
+          n.sampleRuns[n.sampleRuns.length - 1] = sampleRun;
+        }
       }
 
       for (let c = 0; c < nodeIds.length - 1; c++) {
@@ -205,16 +269,54 @@ export class IntelligenceV7Service {
         const lid = `${s}->${t}`;
         let l = linkMap.get(lid);
         if (!l) {
-          l = { id: lid, source: s, target: t, value: 0, attempts: 0, tokens: 0, avgLatencyMs: 0, failures: 0 };
+          l = { id: lid, source: s, target: t, sourceLabel: nodeLabels[c]!, targetLabel: nodeLabels[c + 1]!, value: 0, attempts: 0, succeeded: 0, tokens: 0, inputTokens: 0, outputTokens: 0, wastedTokens: 0, avgLatencyMs: 0, tpsSum: 0, tpsCount: 0, failures: 0, causeCounts: new Map(), sampleRuns: [] };
           linkMap.set(lid, l);
         }
         l.value += weight;
         l.attempts += 1;
+        if (ok) l.succeeded += 1;
         l.tokens += tok;
+        l.inputTokens += inTok;
+        l.outputTokens += outTok;
+        if (fail) {
+          l.wastedTokens += tok;
+          l.failures += 1;
+          if (failCat) {
+            const cc = l.causeCounts.get(failCat) ?? { count: 0, wastedTokens: 0 };
+            cc.count += 1;
+            cc.wastedTokens += tok;
+            l.causeCounts.set(failCat, cc);
+          }
+        }
         l.avgLatencyMs = (l.avgLatencyMs * (l.attempts - 1) + (run.duration_ms ?? 0)) / l.attempts;
-        if (fail) l.failures += 1;
+        if (effTps !== null && effTps > 0) {
+          l.tpsSum += effTps;
+          l.tpsCount += 1;
+        }
+        if (l.sampleRuns.length < 8) {
+          l.sampleRuns.push(sampleRun);
+        } else if (fail && l.sampleRuns.every(sr => isSuccess(sr.status))) {
+          l.sampleRuns[l.sampleRuns.length - 1] = sampleRun;
+        }
       }
     }
+
+    const toReasons = (causeCounts: Map<string, { count: number; wastedTokens: number }>) =>
+      Array.from(causeCounts.entries())
+        .sort((a, b) => b[1].count - a[1].count)
+        .slice(0, 4)
+        .map(([category, stats]) => {
+          const meta = getFailureCauseMeta(category);
+          return {
+            category,
+            title: meta.title,
+            count: stats.count,
+            wastedTokens: stats.wastedTokens,
+            fix: meta.recommendedFixes[0] || meta.expectedImpact,
+          };
+        });
+
+    const failureAnalysis = this.failureDiagnostics.analyze(runs);
 
     const totalAttempts = rows.length;
     const successRate = totalAttempts > 0 ? succeeded / totalAttempts : 0;
@@ -248,8 +350,16 @@ export class IntelligenceV7Service {
         successRate,
         efficiencyInsight,
       },
-      nodes: Array.from(nodeMap.values()),
-      links: Array.from(linkMap.values()),
+      nodes: Array.from(nodeMap.values()).map(({ causeCounts, ...rest }) => ({
+        ...rest,
+        topFailureReasons: toReasons(causeCounts),
+      })),
+      links: Array.from(linkMap.values()).map(({ causeCounts, tpsSum: _ts, tpsCount: _tc, ...rest }) => ({
+        ...rest,
+        avgOutputTps: _tc > 0 ? Number((_ts / _tc).toFixed(2)) : null,
+        topFailureReasons: toReasons(causeCounts),
+      })),
+      failureAnalysis,
     };
   }
 

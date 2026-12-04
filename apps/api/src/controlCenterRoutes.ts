@@ -365,19 +365,25 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
       rollbackProcedure: 'Revert routing/prompt guard to previous policy version',
       lifecycleState: 'proposed',
     }));
-    const baseCandidates = base.map(r => ({
-      id: r.id,
-      title: r.title,
-      category: r.category,
-      sampleSize: r.evidenceCount,
-      evidenceStatus: r.evidenceCount >= 10 ? 'measured' : 'experiment_recommended',
-      baselineMetric: JSON.stringify(r.currentConfig),
-      candidateAction: JSON.stringify(r.proposedConfig),
-      confidence: r.confidence,
-      risks: r.risks,
-      rollbackProcedure: r.rollbackProcedure,
-      lifecycleState: 'proposed',
-    }));
+    const baseCandidates = base.map(r => {
+      const cfg = r.currentConfig || {};
+      const prop = r.proposedConfig || {};
+      const baselineStr = Object.entries(cfg).map(([k, v]) => `${k}: ${typeof v === 'number' ? Number(v.toFixed(2)) : v}`).join(' · ');
+      const actionStr = Object.entries(prop).map(([k, v]) => `${k}: ${v}`).join(' · ');
+      return {
+        id: r.id,
+        title: r.title,
+        category: r.category,
+        sampleSize: r.evidenceCount,
+        evidenceStatus: r.evidenceCount >= 10 ? 'measured' : 'experiment_recommended',
+        baselineMetric: baselineStr || `${r.evidenceCount} samples`,
+        candidateAction: `${actionStr}${r.estimatedImprovement ? ` (${r.estimatedImprovement})` : ''}`,
+        confidence: r.confidence,
+        risks: r.risks,
+        rollbackProcedure: r.rollbackProcedure,
+        lifecycleState: 'proposed',
+      };
+    });
     const prioritizeFailures = ['reliability', 'balanced', 'token_efficiency', 'quality'].includes(goal);
     const candidates = prioritizeFailures
       ? [...failureCandidates, ...baseCandidates]
@@ -417,7 +423,10 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
       res.status(400).json({ error: 'question is required' });
       return;
     }
-    res.json(analystSvc.answerQuestion(question));
+    const mode = typeof req.body?.mode === 'string' ? req.body.mode : undefined;
+    const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId : undefined;
+    const contextObject = typeof req.body?.contextObject === 'string' ? req.body.contextObject : undefined;
+    res.json(analystSvc.answerQuestion(question, { mode: mode as any, projectId, contextObject }));
   });
 
   app.post('/api/v1/control-center/reports/generate', options.auth.requireOperator, (req: Request, res: Response) => {
