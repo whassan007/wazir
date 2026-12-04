@@ -3,6 +3,7 @@ import WazirControlCenterCore
 
 struct ContentView: View {
     @Bindable var store: ControlCenterStore
+    @AppStorage("studioColorScheme") private var colorSchemePref: String = "dark"
 
     var body: some View {
         NavigationSplitView {
@@ -12,7 +13,7 @@ struct ContentView: View {
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 220)
         } detail: {
-            HSplitView {
+            HStack(spacing: 0) {
                 Group {
                     switch store.selectedNavigationItem {
                     case .intelligence:
@@ -39,13 +40,17 @@ struct ContentView: View {
                         SetupWorkspaceView(store: store)
                     }
                 }
-                .frame(minWidth: 680, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
 
                 if store.isInspectorVisible {
+                    Divider()
                     InspectorDrawerView(store: store)
-                        .frame(minWidth: 280, idealWidth: 340, maxWidth: 420)
+                        .frame(width: 370)
+                        .frame(maxHeight: .infinity)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle("Wazir Fleet Intelligence Studio")
         .toolbar {
@@ -126,6 +131,13 @@ struct ContentView: View {
                     Image(systemName: "arrow.clockwise")
                 }
                 .keyboardShortcut("r", modifiers: [.command])
+
+                Button {
+                    colorSchemePref = (colorSchemePref == "dark") ? "light" : "dark"
+                } label: {
+                    Image(systemName: colorSchemePref == "dark" ? "sun.max" : "moon.stars")
+                }
+                .help("Toggle Dark / Light Appearance")
 
                 Button {
                     store.isInspectorVisible.toggle()

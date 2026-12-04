@@ -37,7 +37,7 @@ struct FleetUniverseCanvasView: View {
                 Button("+") { zoom = min(2.0, zoom + 0.15) }.buttonStyle(.bordered)
 
                 Button("Discover") {
-                    Task { await store.discoverFleet() }
+                    store.discoverFleet()
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -118,19 +118,26 @@ struct FleetUniverseCanvasView: View {
 
     private func nodePosition(index: Int, total: Int, center: CGPoint, size: CGSize, id: String) -> CGPoint {
         let off = pinnedOffsets[id] ?? .zero
-        if layoutMode == "hierarchical" {
+        if layoutMode == "hierarchical" || layoutMode == "hardware" {
             let cols = max(1, min(4, total))
             let row = index / cols
             let col = index % cols
             let x = (size.width / CGFloat(cols + 1)) * CGFloat(col + 1)
-            let y = 120 + CGFloat(row) * 160
+            let y = 95 + CGFloat(row) * 145
             return CGPoint(x: x + off.width, y: y + off.height)
         }
-        let radius = min(size.width, size.height) * 0.34
+        if layoutMode == "orchestrator" {
+            let x = size.width * 0.72
+            let stepY = max(56.0, (size.height - 80) / CGFloat(max(1, total)))
+            let y = 55 + stepY * CGFloat(index)
+            return CGPoint(x: x + off.width, y: y + off.height)
+        }
+        let rx = max(130, size.width * 0.5 - 125)
+        let ry = max(110, size.height * 0.5 - 65)
         let angle = (2.0 * .pi / Double(total)) * Double(index) - .pi / 2
         return CGPoint(
-            x: center.x + CGFloat(cos(angle)) * radius + off.width,
-            y: center.y + CGFloat(sin(angle)) * radius + off.height
+            x: center.x + CGFloat(cos(angle)) * rx + off.width,
+            y: center.y + CGFloat(sin(angle)) * ry + off.height
         )
     }
 
@@ -142,7 +149,7 @@ struct FleetUniverseCanvasView: View {
                 Circle().fill(ringColor).frame(width: 8, height: 8)
                 Text(m.name).font(.caption.bold()).lineLimit(1).foregroundStyle(StudioTheme.textPrimary)
             }
-            Text("\(m.ramGb.map { "\(Int($0))GB" } ?? "?") · \(m.loadedModels.count) loaded · \(m.totalRuns) runs")
+            Text("\(m.ramGb.map { "\(Int($0))GB" } ?? "?") · \(m.totalRuns) runs\(m.avgTps.map { String(format: " · %.0f t/s", $0) } ?? "")")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(StudioTheme.textSecondary)
         }

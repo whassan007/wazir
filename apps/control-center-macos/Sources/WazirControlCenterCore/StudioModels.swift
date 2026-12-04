@@ -22,6 +22,11 @@ public struct SankeySummaryDTO: Codable, Sendable {
     public let succeeded: Int
     public let failed: Int
     public let totalTokens: Int
+    public let inputTokens: Int?
+    public let outputTokens: Int?
+    public let wastedTokens: Int?
+    public let avgOutputTps: Double?
+    public let peakOutputTps: Double?
     public let successRate: Double
     public let efficiencyInsight: String
 }

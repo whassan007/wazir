@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.7.1 — 2026-12-03
+
+**Release**: `v0.7.1`
+**Theme**: Inspector Layout Fix, Token & Throughput (`tok/s`) Telemetry, and Model × Task-Type Performance Visuals
+
+- **Inspector & Layout Stability (`apps/control-center-macos/`)**:
+  - Replaced `HSplitView` with full-height `HStack` + `layoutPriority(1)` in `ContentView.swift` and removed `.frame(maxHeight: 300)` / `.background(Color.white)` from `InspectorDrawerView` in `StudioAndReplayViews.swift` so clicking "Inspect Evidence" never shrinks or collapses the right pane or main workspace.
+  - Added structured key-value metric highlights, Copy JSON, "Ask AI", and Dark/Light appearance switching in the toolbar.
+- **Token Consumption & Throughput (`tok/s`) Telemetry (`@wazir/core`, macOS & Web Studio)**:
+  - Upgraded `ModelCatalogService`, `CanonicalIdentityService`, and `IntelligenceV7Service` to expose `inputTokens`, `outputTokens`, `wastedTokens`, `tokensPerSuccess`, `avgOutputTps`, `peakOutputTps`, `avgTtftMs`, and `byTaskType` / `matrix` across `cc_runs` and `performance_history` (deriving `output_tokens * 1000 / duration_ms` when `tps` is unrecorded, and marking missing metrics honestly as `n/a`).
+- **Model × Task-Type Performance Visuals (`ModelObservatoryView.swift`, `views-observatories.js`)**:
+  - Added interactive **Model × Task Type Performance Matrix** heatmap (switchable across `Success %`, `Tokens`, `Speed (tok/s)`, and `Attempts`) with clickable cells opening full evidence in the Inspector.
+  - Added Input vs Output Token Consumption stacked bar chart, Model Performance Frontier bubble/scatter chart (`tok/s` / `Tokens` vs `Success %`), and upgraded Model Cards with token/TPS/task-type badges.
+- **Failure Root-Cause Diagnosis & Fix Playbook (`FailureDiagnosticsService`, `OptimizationLabView`, `ModelObservatoryView`)**:
+  - Added `FailureDiagnosticsService` to classify run failures into actionable root causes (TypeScript/compile & missing toolchain errors, verification gate rejections, stale SEARCH-block patch mismatches, E2E/unit test assertion failures, endpoint connectivity/timeouts, routing/escalation guards, sandbox path policy, empty outputs, unlogged errors) with ANSI-stripped error snippets, wasted token impact, and `(model × taskType)` hotspot peer comparisons.
+  - Surfaced the interactive Failure Root-Cause Fix Playbook and Hotspot cards in Optimization Lab and top failure drivers on the Models tab and Model Cards.
+- **Visual Polish**:
+  - Added pill backdrops behind Sankey node labels (`SankeyCanvasView.swift`), elliptical non-overlapping layout for 10 canonical machines (`FleetUniverseCanvasView.swift`), `tok/s` badges on Fleet & Runs views, and resolved Swift compiler warnings.
+
 ## v0.7.0 — 2026-12-03
 
 **Release**: `v0.7.0`

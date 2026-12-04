@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { ControlCenterStore, CanonicalIdentityService, ModelCatalogService } from '../src/controlCenter/index.js';
+import { ControlCenterStore, CanonicalIdentityService, ModelCatalogService, FailureDiagnosticsService } from '../src/controlCenter/index.js';
 
 describe('CanonicalIdentityService & ModelCatalogService', () => {
   let tempDir: string;
@@ -63,5 +63,69 @@ describe('CanonicalIdentityService & ModelCatalogService', () => {
       { canonicalName: 'qwen3-coder:30b', totalParamsB: 30, quantization: 'Q4_K_M', runtimes: ['ollama'] },
     ]);
     expect(fit[0].fitStatus).toBe('fits_comfortably');
+  });
+
+  it('computes token consumption, derived output TPS, and model x task-type matrix', () => {
+    const now = new Date().toISOString();
+    store.upsertRun({ id: 'r2', correlation_id: 'r2', project_id: 'lorecraft', objective: 'code', authority: 'operator', pattern: 'coding', status: 'failed', machine_id: 'gx10', model_id: 'qwen3.6:35b-a3b-q8_0', input_tokens: 400, output_tokens: 100, duration_ms: 2000, created_at: now, updated_at: now });
+    store.upsertRun({ id: 'r3', correlation_id: 'r3', project_id: 'lorecraft', objective: 'shell test', authority: 'operator', pattern: 'testing', status: 'completed', machine_id: 'gx10', model_id: 'shell', input_tokens: 0, output_tokens: 0, duration_ms: 100, created_at: now, updated_at: now });
+
+    const cat = modelCatalogService.buildCatalog();
+    const abliterated = cat.models.find(m => m.canonicalName.includes('abliterated'));
+    expect(abliterated?.inputTokens).toBe(100);
+    expect(abliterated?.outputTokens).toBe(50);
+    expect(abliterated?.avgOutputTps).toBe(100); // 50 tokens in 500ms
+    expect(abliterated?.byTaskType[0]?.taskType).toBe('Distributed');
+
+    const qwen = cat.models.find(m => m.canonicalName === 'qwen3.6:35b-a3b-q8_0');
+    expect(qwen?.wastedTokens).toBe(500);
+    expect(qwen?.avgOutputTps).toBe(50); // 100 tokens in 2000ms
+    expect(qwen?.byTaskType[0]?.taskType).toBe('Coding');
+
+    const shellEntry = cat.models.find(m => m.canonicalName === 'shell');
+    expect(shellEntry?.isNonLlmRunner).toBe(true);
+    expect(cat.matrix.some(c => c.model === 'shell')).toBe(false);
+    expect(cat.matrix.some(c => c.model === 'qwen3.6:35b-a3b-q8_0' && c.taskType === 'Coding')).toBe(true);
+    expect(cat.summary.totalInputTokens).toBe(500);
+    expect(cat.summary.totalOutputTokens).toBe(150);
+
+    const fleet = canonicalService.getCanonicalFleet();
+    const gx10 = fleet.machines.find(m => m.id === 'gx10');
+    expect(gx10?.inputTokens).toBe(400);
+    expect(gx10?.outputTokens).toBe(100);
+    expect(gx10?.wastedTokens).toBe(500);
+    expect(gx10?.peakTps).toBe(50);
+  });
+
+  it('classifies failure root causes, strips ANSI, and identifies model x task hotspots', () => {
+    const now = new Date().toISOString();
+    for (let i = 0; i < 6; i++) {
+      store.upsertRun({
+        id: `f-ts-${i}`,
+        correlation_id: `f-ts-${i}`,
+        project_id: 'lorecraft',
+        objective: 'fix ts',
+        authority: 'operator',
+        pattern: 'coding',
+        status: 'failed',
+        machine_id: 'gx10',
+        model_id: 'qwen3-coder:30b',
+        input_tokens: 1000,
+        output_tokens: 500,
+        error: "\u001b[31merror TS2339: Property 'cityId' does not exist\u001b[39m",
+        created_at: now,
+        updated_at: now,
+      });
+    }
+    store.upsertRun({ id: 'f-gate', correlation_id: 'f-gate', project_id: 'lorecraft', objective: 'gen test', authority: 'operator', pattern: 'test_generation', status: 'failed', machine_id: 'gx10', model_id: 'qwen3-coder:30b', input_tokens: 2000, output_tokens: 1000, error: 'FAILED_GATE', created_at: now, updated_at: now });
+
+    const diag = new FailureDiagnosticsService(store, canonicalService).analyze();
+    expect(diag.totalFailed).toBe(7);
+    expect(diag.totalWastedTokens).toBe(12000);
+    const tsCause = diag.rootCauses.find(c => c.category === 'compile_or_type_error');
+    expect(tsCause?.failureCount).toBe(6);
+    expect(tsCause?.sampleErrors[0]).toBe("error TS2339: Property 'cityId' does not exist");
+    expect(diag.hotspots[0]?.model).toBe('qwen3-coder:30b');
+    expect(diag.hotspots[0]?.taskType).toBe('Coding');
   });
 });

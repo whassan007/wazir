@@ -86,11 +86,15 @@ html, body {
 
 .main-workspace {
   grid-area: main;
+  min-width: 0;
   overflow: auto;
 }
 
 .inspector-drawer {
   grid-area: inspector;
+  height: 100%;
+  overflow: auto;
+  padding: 12px;
   background: var(--bg-panel);
   border-left: 1px solid var(--bg-elevated);
 }

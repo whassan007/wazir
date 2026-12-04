@@ -38,34 +38,89 @@ export async function renderFleetView(container, ctx) {
 }
 
 export async function renderModelsView(container, ctx) {
-  const response = await fetch('/api/v1/control-center/models');
-  const data = await response.json();
-  
-  const card = document.createElement('div');
-  card.className = 'card';
-  card.innerHTML = `
-    <div class="card-header">
-      <h3>Models</h3>
+  const cat = await ctx.api('/api/v1/control-center/intelligence/model-catalog');
+  const s = cat.summary || {};
+  const fmtTok = (n) => {
+    if (!n) return '0';
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+    return `${n}`;
+  };
+  const taskTypes = cat.taskTypes || [];
+  const matrix = cat.matrix || [];
+  const cellMap = new Map(matrix.map(c => [`${c.model}::${c.taskType}`, c]));
+  const models = (cat.models || []).filter(m => !m.isNonLlmRunner);
+  const matrixModels = Array.from(new Set(matrix.map(c => c.model)));
+
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `
+    <div class="kpi-strip">
+      <div class="kpi-card"><div>Input Tokens</div><strong>${fmtTok(s.totalInputTokens)}</strong></div>
+      <div class="kpi-card"><div>Output Tokens</div><strong>${fmtTok(s.totalOutputTokens)}</strong></div>
+      <div class="kpi-card"><div>Avg Throughput</div><strong>${s.avgOutputTps != null ? `${s.avgOutputTps.toFixed(1)} tok/s` : 'n/a'}</strong></div>
+      <div class="kpi-card"><div>Peak Throughput</div><strong>${s.peakOutputTps != null ? `${s.peakOutputTps.toFixed(1)} tok/s` : 'n/a'}</strong></div>
+      <div class="kpi-card"><div>Wasted (Failed)</div><strong>${fmtTok(s.wastedTokens)}</strong></div>
     </div>
-    <div class="card-body">
-      <table>
+    <div class="chart-card" style="margin-top:12px;overflow:auto;">
+      <h3 style="margin-top:0;">Model × Task Type Performance Matrix</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
-          <tr><th>Name</th><th>Type</th><th>Status</th></tr>
+          <tr>
+            <th style="text-align:left;padding:6px;">Model</th>
+            ${taskTypes.map(t => `<th style="padding:6px;">${t}</th>`).join('')}
+          </tr>
         </thead>
         <tbody>
-          ${data.map(item => `
-            <tr onclick="ctx.setInspector(${JSON.stringify(item)})">
-              <td>${item.name}</td>
-              <td>${item.type}</td>
-              <td>${item.status}</td>
+          ${matrixModels.map(m => `
+            <tr>
+              <td style="padding:6px;font-weight:600;">${m}</td>
+              ${taskTypes.map(t => {
+                const c = cellMap.get(`${m}::${t}`);
+                if (!c) return '<td style="text-align:center;opacity:0.35;">—</td>';
+                const pct = c.successRate != null ? `${Math.round(c.successRate * 100)}%` : 'n/a';
+                const tps = c.avgOutputTps != null ? ` · ${c.avgOutputTps.toFixed(1)} t/s` : '';
+                return `<td style="text-align:center;padding:6px;border:1px solid rgba(148,163,184,0.2);">${pct} (${c.attempts})${tps}</td>`;
+              }).join('')}
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+    ${cat.failureDiagnostics && cat.failureDiagnostics.totalFailed > 0 ? `
+      <div class="chart-card" style="margin-top:12px;">
+        <h3 style="margin-top:0;color:var(--accent-orange);">Top Failure Drivers &amp; Fixes (${cat.failureDiagnostics.totalFailed}/${cat.failureDiagnostics.totalRuns} failed)</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;">
+          ${(cat.failureDiagnostics.rootCauses || []).slice(0, 3).map(rc => `
+            <div style="padding:10px;border:1px solid rgba(148,163,184,0.2);border-radius:8px;">
+              <strong>${rc.title}</strong> (${rc.failureCount} · ${fmtTok(rc.wastedTokens)} wasted)
+              <div style="font-size:12px;color:var(--accent-cyan);margin-top:4px;">Fix: ${(rc.recommendedFixes || [])[0] || ''}</div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    ` : ''}
+    <div class="chart-card" style="margin-top:12px;">
+      <h3 style="margin-top:0;">Models (${models.length})</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead>
+          <tr><th style="text-align:left;">Model</th><th>Family</th><th>Runs</th><th>Pass %</th><th>In / Out</th><th>Avg tok/s</th></tr>
+        </thead>
+        <tbody>
+          ${models.slice(0, 30).map(m => `
+            <tr>
+              <td>${m.canonicalName}</td>
+              <td>${m.family}</td>
+              <td>${m.attempts}</td>
+              <td>${m.successRate != null ? `${Math.round(m.successRate * 100)}%` : '-'}</td>
+              <td>${fmtTok(m.inputTokens)} / ${fmtTok(m.outputTokens)}</td>
+              <td>${m.avgOutputTps != null ? m.avgOutputTps.toFixed(1) : 'n/a'}</td>
             </tr>
           `).join('')}
         </tbody>
       </table>
     </div>
   `;
-  
-  container.appendChild(card);
+  container.appendChild(wrap);
 }
 
 export async function renderEndpointsView(container, ctx) {
@@ -188,33 +243,45 @@ export async function renderAnalyticsView(container, ctx) {
 }
 
 export async function renderOptimizationView(container, ctx) {
-  const response = await fetch('/api/v1/control-center/optimization/recommendations');
-  const data = await response.json();
-  
+  const data = await ctx.api('/api/v1/control-center/optimization/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ goal: 'reliability' })
+  });
+  const diag = data.failureDiagnostics;
+  const causes = diag?.rootCauses || [];
+  const candidates = data.candidates || [];
+
   const card = document.createElement('div');
-  card.className = 'card';
   card.innerHTML = `
-    <div class="card-header">
-      <h3>Optimization</h3>
-    </div>
-    <div class="card-body">
-      <table>
-        <thead>
-          <tr><th>Recommendation</th><th>Impact</th><th>Status</th></tr>
-        </thead>
+    ${diag ? `
+      <div class="chart-card" style="margin-bottom:12px;">
+        <h3 style="margin-top:0;color:var(--accent-orange);">High Failure Rate Root-Cause Diagnosis (${Math.round((diag.overallFailureRate || 0) * 100)}% fail · ${diag.totalFailed}/${diag.totalRuns})</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;">
+          ${causes.slice(0, 6).map(rc => `
+            <div style="padding:10px;border:1px solid rgba(148,163,184,0.2);border-radius:8px;">
+              <div><strong>${rc.title}</strong> · ${rc.failureCount} failures</div>
+              <div style="font-size:12px;color:var(--text-secondary);margin:4px 0;">${rc.whyItHappens}</div>
+              <ul style="font-size:12px;margin:4px 0 0 16px;padding:0;">
+                ${(rc.recommendedFixes || []).map(f => `<li>${f}</li>`).join('')}
+              </ul>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    ` : ''}
+    <div class="chart-card">
+      <h3 style="margin-top:0;">Optimization Candidates (${candidates.length})</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead><tr><th style="text-align:left;">Candidate</th><th>Baseline</th><th>Action</th><th>Status</th></tr></thead>
         <tbody>
-          ${data.map(item => `
-            <tr onclick="ctx.setInspector(${JSON.stringify(item)})">
-              <td>${item.recommendation}</td>
-              <td>${item.impact}</td>
-              <td>${item.status}</td>
-            </tr>
+          ${candidates.map(c => `
+            <tr><td>${c.title}</td><td>${c.baselineMetric}</td><td>${c.candidateAction}</td><td>${c.lifecycleState}</td></tr>
           `).join('')}
         </tbody>
       </table>
     </div>
   `;
-  
   container.appendChild(card);
 }
 

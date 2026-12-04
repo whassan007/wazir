@@ -119,6 +119,7 @@ function renderCommandBar() {
 function toggleTheme() {
   theme = theme === 'light' ? 'dark' : 'light';
   localStorage.setItem('wazir_theme', theme);
+  document.documentElement.setAttribute('data-theme', theme);
   document.body.className = theme;
 }
 
@@ -131,7 +132,7 @@ function renderView(view) {
   const container = document.getElementById('app-container');
   if (container) {
     container.innerHTML = '';
-    views[view](container);
+    views[view](container, { api, setInspector });
   }
   document.querySelector('#command-bar h1').textContent = view;
 }

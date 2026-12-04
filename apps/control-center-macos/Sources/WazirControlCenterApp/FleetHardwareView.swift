@@ -37,12 +37,13 @@ struct FleetHardwareView: View {
                             Text("Non-LLM Execution Sources & Agents (Separated from Hardware)")
                                 .font(.subheadline.bold())
                                 .foregroundStyle(StudioTheme.accentViolet)
-                            HStack(spacing: 10) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10)], spacing: 10) {
                                 ForEach(fleet.agentExecutionSources) { src in
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(src.id).font(.caption.bold()).foregroundStyle(StudioTheme.textPrimary)
                                         Text("\(src.kind) · \(src.runs) runs").font(.caption2).foregroundStyle(StudioTheme.textSecondary)
                                     }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(8)
                                     .background(StudioTheme.panelBg)
                                     .cornerRadius(6)
@@ -91,7 +92,7 @@ struct FleetHardwareView: View {
                 .buttonStyle(.bordered)
 
             Button("Discover") {
-                Task { await store.discoverFleet() }
+                store.discoverFleet()
             }
             .buttonStyle(.borderedProminent)
         }
@@ -154,6 +155,9 @@ struct FleetHardwareView: View {
                 Text("Runs: \(m.totalRuns)").font(.caption2.monospacedDigit()).foregroundStyle(StudioTheme.textSecondary)
                 if let sr = m.successRate {
                     Text("Pass: \(Int((sr * 100).rounded()))%").font(.caption2.monospacedDigit()).foregroundStyle(StudioTheme.statusHealthy)
+                }
+                if let tps = m.avgTps {
+                    Text(String(format: "%.1f tok/s", tps)).font(.caption2.bold().monospacedDigit()).foregroundStyle(StudioTheme.accentCyan)
                 }
                 Spacer()
                 Button("Check Fit") {

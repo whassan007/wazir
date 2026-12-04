@@ -70,8 +70,12 @@ struct OverviewDashboardView: View {
             kpiCard("Endpoints", "\(k.healthyEndpoints)/\(k.totalEndpoints) healthy", StudioTheme.statusHealthy)
             kpiCard("Models", "\(k.uniqueModels) (\(k.loadedModels) loaded)", StudioTheme.statusInfo)
             kpiCard("Success Rate", "\(Int((k.attemptSuccessRate * 100).rounded()))%", k.attemptSuccessRate >= 0.5 ? StudioTheme.statusHealthy : StudioTheme.statusWarning)
-            kpiCard("Total Tokens", formatTokens(k.totalTokens), StudioTheme.accentPrimary)
-            kpiCard("Worker Time", "\(k.workerSeconds)s", StudioTheme.accentViolet)
+            kpiCard("Input Tokens", formatTokens(k.inputTokens ?? 0), StudioTheme.accentPrimary)
+            kpiCard("Output Tokens", formatTokens(k.outputTokens ?? 0), StudioTheme.accentCyan)
+            kpiCard("Avg Throughput", k.avgOutputTps.map { String(format: "%.1f tok/s", $0) } ?? "n/a", StudioTheme.statusHealthy)
+            kpiCard("Wasted Tokens", formatTokens(k.wastedTokens ?? 0), (k.wastedTokens ?? 0) > 0 ? StudioTheme.statusWarning : StudioTheme.statusHealthy)
+            kpiCard("Tokens / Success", k.tokensPerSuccess.map { formatTokens($0) } ?? "n/a", StudioTheme.accentViolet)
+            kpiCard("Worker Time", "\(k.workerSeconds)s", StudioTheme.textPrimary)
         }
     }
 
@@ -192,7 +196,7 @@ struct OverviewDashboardView: View {
                     let bg = m.totalRuns == 0 ? StudioTheme.statusNeutral : (rate >= 0.5 ? StudioTheme.statusHealthy : StudioTheme.statusWarning)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(m.name).font(.caption.bold()).lineLimit(1).foregroundStyle(StudioTheme.textPrimary)
-                        Text("\(m.totalRuns) runs · \(m.ramGb.map { "\(Int($0))GB" } ?? "?")")
+                        Text("\(m.totalRuns) runs · \(formatTokens(m.totalTokens))\(m.avgTps.map { String(format: " · %.1f t/s", $0) } ?? "")")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(StudioTheme.textSecondary)
                     }
@@ -210,7 +214,7 @@ struct OverviewDashboardView: View {
     }
 
     private func modelScatterCard(_ models: [ModelCatalogEntryDTO]) -> some View {
-        let active = models.filter { $0.attempts > 0 }
+        let active = models.filter { $0.attempts > 0 && $0.isNonLlmRunner != true }
         return VStack(alignment: .leading, spacing: 8) {
             Text("Model Attempts vs Success Rate")
                 .font(.subheadline.bold())
@@ -225,7 +229,7 @@ struct OverviewDashboardView: View {
                     )
                     .foregroundStyle(StudioTheme.accentPrimary)
                     .annotation(position: .top) {
-                        Text(m.canonicalName).font(.caption2).foregroundStyle(StudioTheme.textSecondary)
+                        Text(m.shortName ?? m.canonicalName).font(.caption2).foregroundStyle(StudioTheme.textSecondary)
                     }
                 }
                 .frame(height: 180)

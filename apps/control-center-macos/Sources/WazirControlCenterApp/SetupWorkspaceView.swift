@@ -99,6 +99,7 @@ struct SetupWorkspaceView: View {
             }
             .padding()
         }
+        .background(StudioTheme.canvasBg)
     }
 }
 

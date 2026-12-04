@@ -53,7 +53,7 @@ struct RunsInvestigationView: View {
                                         .lineLimit(1)
                                         .foregroundStyle(StudioTheme.textPrimary)
                                 }
-                                Text("\(run.machineId) · \(run.modelId) · \(run.pattern) · \(run.tokens) tok\(run.durationMs.map { " · \(Int($0))ms" } ?? "")")
+                                Text("\(run.machineId) · \(run.modelId) · \(run.pattern) · \(run.tokens) tok\(run.tps.map { String(format: " · %.1f tok/s", $0) } ?? "")\(run.durationMs.map { " · \(Int($0))ms" } ?? "")")
                                     .font(.caption2)
                                     .foregroundStyle(StudioTheme.textSecondary)
                                 if let err = run.error, !err.isEmpty {

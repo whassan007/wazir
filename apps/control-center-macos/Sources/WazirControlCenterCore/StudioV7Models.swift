@@ -89,7 +89,16 @@ public struct ExecutiveKPIsDTO: Codable, Sendable {
     public let succeededRuns: Int
     public let failedRuns: Int
     public let attemptSuccessRate: Double
+    public let inputTokens: Int?
+    public let outputTokens: Int?
     public let totalTokens: Int
+    public let wastedTokens: Int?
+    public let tokensPerSuccess: Int?
+    public let avgOutputTps: Double?
+    public let peakOutputTps: Double?
+    public let avgTtftMs: Double?
+    public let avgDurationMs: Double?
+    public let measuredTpsRuns: Int?
     public let totalCostUsd: Double
     public let workerSeconds: Int
 }
@@ -100,7 +109,10 @@ public struct ProjectActivityDTO: Codable, Sendable, Identifiable {
     public let runs: Int
     public let succeeded: Int
     public let failed: Int
+    public let inputTokens: Int?
+    public let outputTokens: Int?
     public let tokens: Int
+    public let avgOutputTps: Double?
 }
 
 public struct HourlyBucketDTO: Codable, Sendable, Identifiable {
@@ -108,6 +120,8 @@ public struct HourlyBucketDTO: Codable, Sendable, Identifiable {
     public let hour: String
     public let succeeded: Int
     public let failed: Int
+    public let inputTokens: Int?
+    public let outputTokens: Int?
     public let tokens: Int
 }
 
@@ -140,8 +154,13 @@ public struct CanonicalMachineDTO: Codable, Sendable, Identifiable {
     public let succeededRuns: Int
     public let failedRuns: Int
     public let successRate: Double?
+    public let inputTokens: Int?
+    public let outputTokens: Int?
+    public let wastedTokens: Int?
     public let totalTokens: Int
     public let avgTps: Double?
+    public let peakTps: Double?
+    public let avgTtftMs: Double?
     public let endpointCount: Int
 }
 
@@ -214,9 +233,63 @@ public struct ModelDeploymentDTO: Codable, Sendable, Identifiable {
     public let state: String
 }
 
+public struct ModelTaskPerfDTO: Codable, Sendable, Identifiable {
+    public var id: String { taskType }
+    public let taskType: String
+    public let attempts: Int
+    public let succeeded: Int
+    public let failed: Int
+    public let successRate: Double?
+    public let inputTokens: Int
+    public let outputTokens: Int
+    public let totalTokens: Int
+    public let wastedTokens: Int
+    public let avgOutputTps: Double?
+    public let peakOutputTps: Double?
+    public let avgDurationMs: Double?
+    public let measuredTpsSamples: Int
+}
+
+public struct ModelMatrixCellDTO: Codable, Sendable, Identifiable {
+    public var id: String { "\(model)::\(taskType)" }
+    public let model: String
+    public let shortModel: String
+    public let family: String
+    public let taskType: String
+    public let attempts: Int
+    public let succeeded: Int
+    public let failed: Int
+    public let successRate: Double?
+    public let inputTokens: Int
+    public let outputTokens: Int
+    public let totalTokens: Int
+    public let avgOutputTps: Double?
+    public let avgDurationMs: Double?
+}
+
+public struct ModelCatalogSummaryDTO: Codable, Sendable {
+    public let totalModels: Int
+    public let totalEntries: Int
+    public let loadedModels: Int
+    public let totalInputTokens: Int
+    public let totalOutputTokens: Int
+    public let totalTokens: Int
+    public let wastedTokens: Int
+    public let avgOutputTps: Double?
+    public let peakOutputTps: Double?
+    public let avgTtftMs: Double?
+    public let measuredTpsSamples: Int
+    public let fastestModel: String?
+    public let mostReliableModel: String?
+    public let mostReliableRate: Double?
+    public let mostActiveModel: String?
+}
+
 public struct ModelCatalogEntryDTO: Codable, Sendable, Identifiable {
     public var id: String { canonicalName }
     public let canonicalName: String
+    public let shortName: String?
+    public let isNonLlmRunner: Bool?
     public let publisher: String
     public let family: String
     public let distributionChannel: String
@@ -236,9 +309,62 @@ public struct ModelCatalogEntryDTO: Codable, Sendable, Identifiable {
     public let succeeded: Int
     public let failed: Int
     public let successRate: Double?
-    public let avgTps: Double?
-    public let avgTtftMs: Double?
+    public let inputTokens: Int?
+    public let outputTokens: Int?
     public let totalTokens: Int
+    public let wastedTokens: Int?
+    public let tokensPerSuccess: Int?
+    public let avgTps: Double?
+    public let avgOutputTps: Double?
+    public let peakOutputTps: Double?
+    public let avgTotalTps: Double?
+    public let avgTtftMs: Double?
+    public let avgDurationMs: Double?
+    public let measuredTpsSamples: Int?
+    public let byTaskType: [ModelTaskPerfDTO]?
+    public let topFailureReason: String?
+}
+
+public struct FailureRootCauseDTO: Codable, Sendable, Identifiable {
+    public let id: String
+    public let category: String
+    public let title: String
+    public let severity: String
+    public let failureCount: Int
+    public let shareOfFailures: Double
+    public let wastedTokens: Int
+    public let topModels: [String]
+    public let topTasks: [String]
+    public let topMachines: [String]
+    public let sampleErrors: [String]
+    public let whyItHappens: String
+    public let recommendedFixes: [String]
+    public let expectedImpact: String
+}
+
+public struct FailureHotspotDTO: Codable, Sendable, Identifiable {
+    public let id: String
+    public let model: String
+    public let shortModel: String
+    public let taskType: String
+    public let attempts: Int
+    public let failed: Int
+    public let failureRate: Double
+    public let wastedTokens: Int
+    public let dominantCause: String
+    public let betterAlternative: String?
+    public let suggestedAction: String
+}
+
+public struct FailureDiagnosticsDTO: Codable, Sendable {
+    public let totalRuns: Int
+    public let totalFailed: Int
+    public let overallFailureRate: Double
+    public let totalTokens: Int
+    public let totalWastedTokens: Int
+    public let wastedTokenShare: Double
+    public let rootCauses: [FailureRootCauseDTO]
+    public let hotspots: [FailureHotspotDTO]
 }
 
 public struct ModelFamilyCountDTO: Codable, Sendable, Identifiable {
@@ -250,6 +376,10 @@ public struct ModelFamilyCountDTO: Codable, Sendable, Identifiable {
 public struct ModelCatalogResponse: Codable, Sendable {
     public let models: [ModelCatalogEntryDTO]
     public let families: [ModelFamilyCountDTO]
+    public let summary: ModelCatalogSummaryDTO?
+    public let taskTypes: [String]?
+    public let matrix: [ModelMatrixCellDTO]?
+    public let failureDiagnostics: FailureDiagnosticsDTO?
 }
 
 public struct ExecutiveOverviewDTO: Codable, Sendable {
@@ -317,7 +447,11 @@ public struct RunInvestigationItemDTO: Codable, Sendable, Identifiable {
     public let status: String
     public let machineId: String
     public let modelId: String
+    public let inputTokens: Int?
+    public let outputTokens: Int?
     public let tokens: Int
+    public let tps: Double?
+    public let ttftMs: Double?
     public let durationMs: Double?
     public let costUsd: Double
     public let error: String?
@@ -380,6 +514,7 @@ public struct GoalOptimizationResponse: Codable, Sendable {
     public let mandatoryGates: [String]
     public let candidates: [GoalOptimizationCandidateDTO]
     public let paretoPoints: [ParetoPointDTO]
+    public let failureDiagnostics: FailureDiagnosticsDTO?
 }
 
 public struct OptimizationActionResponse: Codable, Sendable {

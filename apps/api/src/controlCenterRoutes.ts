@@ -351,7 +351,21 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
     const goal = typeof req.body?.goal === 'string' ? req.body.goal : 'balanced';
     const records = options.service.store.listPerformanceHistory(500);
     const base = optimizerSvc.analyze(records);
-    const candidates = base.map(r => ({
+    const failureDiagnostics = v7Svc.failureDiagnostics.analyze();
+    const failureCandidates = failureDiagnostics.rootCauses.slice(0, 5).map(rc => ({
+      id: rc.id,
+      title: `Fix: ${rc.title}`,
+      category: 'failure',
+      sampleSize: rc.failureCount,
+      evidenceStatus: rc.failureCount >= 5 ? 'measured' : 'experiment_recommended',
+      baselineMetric: `${rc.failureCount} failures (${Math.round(rc.shareOfFailures * 100)}% of failures) · ${Math.round(rc.wastedTokens / 1000)}K wasted tok`,
+      candidateAction: rc.recommendedFixes[0] || rc.expectedImpact,
+      confidence: rc.severity === 'critical' ? 0.92 : 0.85,
+      risks: [rc.whyItHappens],
+      rollbackProcedure: 'Revert routing/prompt guard to previous policy version',
+      lifecycleState: 'proposed',
+    }));
+    const baseCandidates = base.map(r => ({
       id: r.id,
       title: r.title,
       category: r.category,
@@ -364,6 +378,10 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
       rollbackProcedure: r.rollbackProcedure,
       lifecycleState: 'proposed',
     }));
+    const prioritizeFailures = ['reliability', 'balanced', 'token_efficiency', 'quality'].includes(goal);
+    const candidates = prioritizeFailures
+      ? [...failureCandidates, ...baseCandidates]
+      : [...baseCandidates, ...failureCandidates];
     const fleet = v7Svc.identity.getCanonicalFleet();
     const paretoPoints = fleet.machines
       .filter(m => m.totalRuns > 0)
@@ -379,6 +397,7 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
       mandatoryGates: ['Security', 'Correctness', 'Policy Compliance', 'Independent Verification'],
       candidates,
       paretoPoints,
+      failureDiagnostics,
     });
   });
 

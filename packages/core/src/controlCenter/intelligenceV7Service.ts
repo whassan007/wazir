@@ -2,6 +2,7 @@ import type { ControlCenterStore, ControlCenterRunRecord } from './controlCenter
 import { CanonicalIdentityService } from './canonicalIdentityService.js';
 import { ModelCatalogService } from './modelCatalogService.js';
 import { EndpointObservatoryService } from './endpointObservatoryService.js';
+import { FailureDiagnosticsService } from './failureDiagnosticsService.js';
 import { EXECUTION_PATTERNS } from './executionPatterns.js';
 
 export type SankeyPerspective = 'fleet' | 'project' | 'orchestration' | 'verification' | 'failure';
@@ -74,11 +75,13 @@ export class IntelligenceV7Service {
   public readonly identity: CanonicalIdentityService;
   public readonly modelCatalog: ModelCatalogService;
   public readonly endpointObservatory: EndpointObservatoryService;
+  public readonly failureDiagnostics: FailureDiagnosticsService;
 
   constructor(private readonly store: ControlCenterStore) {
     this.identity = new CanonicalIdentityService(store);
     this.modelCatalog = new ModelCatalogService(store, this.identity);
     this.endpointObservatory = new EndpointObservatoryService(store, this.identity);
+    this.failureDiagnostics = new FailureDiagnosticsService(store, this.identity);
   }
 
   buildSankeyV7(opts: {
@@ -149,14 +152,33 @@ export class IntelligenceV7Service {
     let succeeded = 0;
     let failed = 0;
     let totalTokens = 0;
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let wastedTokens = 0;
+    let tpsSum = 0;
+    let tpsCount = 0;
+    let peakOutputTps: number | null = null;
 
     for (const { run, cols, weight } of rows) {
       const ok = isSuccess(run.status);
       const fail = isFailure(run.status);
       if (ok) succeeded++;
       else if (fail) failed++;
-      const tok = (run.input_tokens ?? 0) + (run.output_tokens ?? 0);
+      const inTok = run.input_tokens ?? 0;
+      const outTok = run.output_tokens ?? 0;
+      const tok = inTok + outTok;
+      inputTokens += inTok;
+      outputTokens += outTok;
       totalTokens += tok;
+      if (fail) wastedTokens += tok;
+      const effTps = (typeof run.tps === 'number' && run.tps > 0)
+        ? run.tps
+        : (outTok > 0 && typeof run.duration_ms === 'number' && run.duration_ms > 0 ? (outTok * 1000) / run.duration_ms : null);
+      if (effTps !== null && effTps > 0) {
+        tpsSum += effTps;
+        tpsCount += 1;
+        peakOutputTps = peakOutputTps === null ? effTps : Math.max(peakOutputTps, effTps);
+      }
 
       const nodeIds: string[] = [];
       for (let c = 0; c < cols.length; c++) {
@@ -213,7 +235,19 @@ export class IntelligenceV7Service {
         matchedRuns: totalAttempts,
         timestamp: new Date().toISOString(),
       },
-      summary: { totalAttempts, succeeded, failed, totalTokens, successRate, efficiencyInsight },
+      summary: {
+        totalAttempts,
+        succeeded,
+        failed,
+        totalTokens,
+        inputTokens,
+        outputTokens,
+        wastedTokens,
+        avgOutputTps: tpsCount > 0 ? Number((tpsSum / tpsCount).toFixed(2)) : null,
+        peakOutputTps: peakOutputTps !== null ? Number(peakOutputTps.toFixed(2)) : null,
+        successRate,
+        efficiencyInsight,
+      },
       nodes: Array.from(nodeMap.values()),
       links: Array.from(linkMap.values()),
     };
@@ -231,26 +265,60 @@ export class IntelligenceV7Service {
     const succeeded = runs.filter(r => isSuccess(r.status)).length;
     const failed = runs.filter(r => isFailure(r.status)).length;
     const running = runs.filter(r => r.status === 'running').length;
-    const totalTokens = runs.reduce((s, r) => s + (r.input_tokens ?? 0) + (r.output_tokens ?? 0), 0);
+    const inputTokens = runs.reduce((s, r) => s + (r.input_tokens ?? 0), 0);
+    const outputTokens = runs.reduce((s, r) => s + (r.output_tokens ?? 0), 0);
+    const totalTokens = inputTokens + outputTokens;
+    const wastedTokens = runs.filter(r => isFailure(r.status)).reduce((s, r) => s + (r.input_tokens ?? 0) + (r.output_tokens ?? 0), 0);
     const totalCostUsd = runs.reduce((s, r) => s + (r.cost_usd ?? 0), 0);
     const totalDurationMs = runs.reduce((s, r) => s + (r.duration_ms ?? 0), 0);
+    const durRuns = runs.filter(r => typeof r.duration_ms === 'number' && r.duration_ms > 0);
+    const ttftRuns = runs.filter(r => typeof r.ttft_ms === 'number' && r.ttft_ms > 0);
+    let tpsSum = 0;
+    let tpsCount = 0;
+    let peakOutputTps: number | null = null;
+    for (const r of runs) {
+      const outTok = r.output_tokens ?? 0;
+      const effTps = (typeof r.tps === 'number' && r.tps > 0)
+        ? r.tps
+        : (outTok > 0 && typeof r.duration_ms === 'number' && r.duration_ms > 0 ? (outTok * 1000) / r.duration_ms : null);
+      if (effTps !== null && effTps > 0) {
+        tpsSum += effTps;
+        tpsCount += 1;
+        peakOutputTps = peakOutputTps === null ? effTps : Math.max(peakOutputTps, effTps);
+      }
+    }
 
-    const byProjectMap = new Map<string, { projectId: string; runs: number; succeeded: number; failed: number; tokens: number }>();
-    const hourlyMap = new Map<string, { hour: string; succeeded: number; failed: number; tokens: number }>();
+    const byProjectMap = new Map<string, { projectId: string; runs: number; succeeded: number; failed: number; inputTokens: number; outputTokens: number; tokens: number; tpsSum: number; tpsCount: number }>();
+    const hourlyMap = new Map<string, { hour: string; succeeded: number; failed: number; inputTokens: number; outputTokens: number; tokens: number }>();
     for (const r of runs) {
       const p = r.project_id || 'Unattributed Project';
-      const pe = byProjectMap.get(p) ?? { projectId: p, runs: 0, succeeded: 0, failed: 0, tokens: 0 };
+      const inTok = r.input_tokens ?? 0;
+      const outTok = r.output_tokens ?? 0;
+      const totTok = inTok + outTok;
+      const effTps = (typeof r.tps === 'number' && r.tps > 0)
+        ? r.tps
+        : (outTok > 0 && typeof r.duration_ms === 'number' && r.duration_ms > 0 ? (outTok * 1000) / r.duration_ms : null);
+
+      const pe = byProjectMap.get(p) ?? { projectId: p, runs: 0, succeeded: 0, failed: 0, inputTokens: 0, outputTokens: 0, tokens: 0, tpsSum: 0, tpsCount: 0 };
       pe.runs += 1;
       if (isSuccess(r.status)) pe.succeeded += 1;
       else if (isFailure(r.status)) pe.failed += 1;
-      pe.tokens += (r.input_tokens ?? 0) + (r.output_tokens ?? 0);
+      pe.inputTokens += inTok;
+      pe.outputTokens += outTok;
+      pe.tokens += totTok;
+      if (effTps !== null && effTps > 0) {
+        pe.tpsSum += effTps;
+        pe.tpsCount += 1;
+      }
       byProjectMap.set(p, pe);
 
       const hr = (r.created_at || '').slice(0, 13) + ':00';
-      const he = hourlyMap.get(hr) ?? { hour: hr, succeeded: 0, failed: 0, tokens: 0 };
+      const he = hourlyMap.get(hr) ?? { hour: hr, succeeded: 0, failed: 0, inputTokens: 0, outputTokens: 0, tokens: 0 };
       if (isSuccess(r.status)) he.succeeded += 1;
       else if (isFailure(r.status)) he.failed += 1;
-      he.tokens += (r.input_tokens ?? 0) + (r.output_tokens ?? 0);
+      he.inputTokens += inTok;
+      he.outputTokens += outTok;
+      he.tokens += totTok;
       hourlyMap.set(hr, he);
     }
 
@@ -261,18 +329,38 @@ export class IntelligenceV7Service {
         onlineMachines: fleet.machines.filter(m => m.status === 'online').length,
         healthyEndpoints: obs.endpoints.filter(e => e.readinessState === 'inference_verified' || e.readinessState === 'reachable').length,
         totalEndpoints: obs.endpoints.length,
-        uniqueModels: catalog.models.length,
-        loadedModels: catalog.models.reduce((s, m) => s + m.loadedCount, 0),
+        uniqueModels: catalog.summary.totalModels,
+        loadedModels: catalog.summary.loadedModels,
         totalRuns: runs.length,
         runningWorkPackages: running,
         succeededRuns: succeeded,
         failedRuns: failed,
         attemptSuccessRate: runs.length > 0 ? succeeded / runs.length : 0,
+        inputTokens,
+        outputTokens,
         totalTokens,
+        wastedTokens,
+        tokensPerSuccess: succeeded > 0 ? Math.round(totalTokens / succeeded) : null,
+        avgOutputTps: tpsCount > 0 ? Number((tpsSum / tpsCount).toFixed(2)) : null,
+        peakOutputTps: peakOutputTps !== null ? Number(peakOutputTps.toFixed(2)) : null,
+        avgTtftMs: ttftRuns.length > 0 ? Number((ttftRuns.reduce((s, r) => s + (r.ttft_ms ?? 0), 0) / ttftRuns.length).toFixed(1)) : null,
+        avgDurationMs: durRuns.length > 0 ? Number((durRuns.reduce((s, r) => s + (r.duration_ms ?? 0), 0) / durRuns.length).toFixed(1)) : null,
+        measuredTpsRuns: tpsCount,
         totalCostUsd,
         workerSeconds: Math.round(totalDurationMs / 1000),
       },
-      byProject: Array.from(byProjectMap.values()).sort((a, b) => b.tokens - a.tokens),
+      byProject: Array.from(byProjectMap.values())
+        .map(p => ({
+          projectId: p.projectId,
+          runs: p.runs,
+          succeeded: p.succeeded,
+          failed: p.failed,
+          inputTokens: p.inputTokens,
+          outputTokens: p.outputTokens,
+          tokens: p.tokens,
+          avgOutputTps: p.tpsCount > 0 ? Number((p.tpsSum / p.tpsCount).toFixed(2)) : null,
+        }))
+        .sort((a, b) => b.tokens - a.tokens),
       timeSeries: Array.from(hourlyMap.values()).sort((a, b) => a.hour.localeCompare(b.hour)).slice(-24),
       machines: fleet.machines.slice(0, 12),
       topModels: catalog.models.slice(0, 10),
@@ -297,7 +385,15 @@ export class IntelligenceV7Service {
       status: r.status,
       machineId: this.identity.resolveMachineId(r.machine_id),
       modelId: r.model_id || 'unknown',
+      inputTokens: r.input_tokens ?? 0,
+      outputTokens: r.output_tokens ?? 0,
       tokens: (r.input_tokens ?? 0) + (r.output_tokens ?? 0),
+      tps: (typeof r.tps === 'number' && r.tps > 0)
+        ? r.tps
+        : ((r.output_tokens ?? 0) > 0 && typeof r.duration_ms === 'number' && r.duration_ms > 0
+          ? Number((((r.output_tokens ?? 0) * 1000) / r.duration_ms).toFixed(2))
+          : null),
+      ttftMs: r.ttft_ms ?? null,
       durationMs: r.duration_ms ?? null,
       costUsd: r.cost_usd ?? 0,
       error: r.error ?? null,

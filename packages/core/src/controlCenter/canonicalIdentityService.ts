@@ -35,8 +35,13 @@ export interface CanonicalMachine {
   succeededRuns: number;
   failedRuns: number;
   successRate: number | null;
+  inputTokens: number;
+  outputTokens: number;
+  wastedTokens: number;
   totalTokens: number;
   avgTps: number | null;
+  peakTps: number | null;
+  avgTtftMs: number | null;
   endpointCount: number;
 }
 
@@ -163,8 +168,13 @@ export class CanonicalIdentityService {
           succeededRuns: 0,
           failedRuns: 0,
           successRate: null,
+          inputTokens: 0,
+          outputTokens: 0,
+          wastedTokens: 0,
           totalTokens: 0,
           avgTps: null,
+          peakTps: null,
+          avgTtftMs: null,
           endpointCount: 0,
         };
         map.set(id, m);
@@ -251,11 +261,14 @@ export class CanonicalIdentityService {
     }
 
     const agentMap = new Map<string, AgentExecutionSource>();
-    const tpsAcc = new Map<string, { sum: number; count: number }>();
+    const tpsAcc = new Map<string, { sum: number; count: number; peak: number | null }>();
+    const ttftAcc = new Map<string, { sum: number; count: number }>();
 
     for (const run of runs) {
       const cid = this.resolveMachineId(run.machine_id);
-      const tokens = (run.input_tokens ?? 0) + (run.output_tokens ?? 0);
+      const inTok = run.input_tokens ?? 0;
+      const outTok = run.output_tokens ?? 0;
+      const tokens = inTok + outTok;
       if (NON_LLM_SOURCES.has(cid)) {
         let src = agentMap.get(cid);
         if (!src) {
@@ -281,20 +294,38 @@ export class CanonicalIdentityService {
       m.totalRuns += 1;
       if (run.status === 'running') m.activeRuns += 1;
       if (isSuccess(run.status)) m.succeededRuns += 1;
-      else m.failedRuns += 1;
+      else {
+        m.failedRuns += 1;
+        m.wastedTokens += tokens;
+      }
+      m.inputTokens += inTok;
+      m.outputTokens += outTok;
       m.totalTokens += tokens;
-      if (typeof run.tps === 'number' && run.tps > 0) {
-        const prev = tpsAcc.get(cid) ?? { sum: 0, count: 0 };
-        prev.sum += run.tps;
+      const effectiveTps = (typeof run.tps === 'number' && run.tps > 0)
+        ? run.tps
+        : (outTok > 0 && typeof run.duration_ms === 'number' && run.duration_ms > 0 ? (outTok * 1000) / run.duration_ms : null);
+      if (effectiveTps !== null && effectiveTps > 0) {
+        const prev = tpsAcc.get(cid) ?? { sum: 0, count: 0, peak: null };
+        prev.sum += effectiveTps;
         prev.count += 1;
+        prev.peak = prev.peak === null ? effectiveTps : Math.max(prev.peak, effectiveTps);
         tpsAcc.set(cid, prev);
+      }
+      if (typeof run.ttft_ms === 'number' && run.ttft_ms > 0) {
+        const prev = ttftAcc.get(cid) ?? { sum: 0, count: 0 };
+        prev.sum += run.ttft_ms;
+        prev.count += 1;
+        ttftAcc.set(cid, prev);
       }
     }
 
     for (const m of map.values()) {
       m.successRate = m.totalRuns > 0 ? m.succeededRuns / m.totalRuns : null;
       const t = tpsAcc.get(m.id);
-      m.avgTps = t && t.count > 0 ? t.sum / t.count : null;
+      m.avgTps = t && t.count > 0 ? Number((t.sum / t.count).toFixed(2)) : null;
+      m.peakTps = t && t.peak !== null ? Number(t.peak.toFixed(2)) : null;
+      const tt = ttftAcc.get(m.id);
+      m.avgTtftMs = tt && tt.count > 0 ? Number((tt.sum / tt.count).toFixed(1)) : null;
       const cap = m.ramGb ?? m.vramGb;
       m.availableMemoryGb = cap !== null ? Math.max(0, cap - m.loadedMemoryGb) : null;
     }

@@ -100,7 +100,18 @@ struct WazirControlCenterSmoke {
             let inv = try await client.fetchRunsInvestigation()
             let brief = try await client.fetchAnalystBriefing()
             let sankeyV7 = try await client.fetchSankeyV7(perspective: .project)
-            print("SWIFT_V7_ENDPOINTS_OK canonicalMachines=\(canFleet.machines.count) models=\(cat.models.count) endpoints=\(epObs.endpoints.count) briefingIncidents=\(brief.criticalIncidents.count) execRuns=\(execOv.kpis.totalRuns) invRuns=\(inv.totalMatched) sankeyProjects=\(sankeyV7.availableProjects.count)")
+            let optRel = try await client.analyzeOptimizationGoals(goal: "reliability")
+            if execOv.kpis.totalRuns > 0 {
+                guard let matrix = cat.matrix, !matrix.isEmpty else {
+                    fatalError("Expected non-empty ModelCatalogResponse.matrix when totalRuns > 0")
+                }
+            }
+            if execOv.kpis.failedRuns > 0 {
+                guard let causes = optRel.failureDiagnostics?.rootCauses, !causes.isEmpty else {
+                    fatalError("Expected non-empty failureDiagnostics.rootCauses when failedRuns > 0")
+                }
+            }
+            print("SWIFT_V7_ENDPOINTS_OK canonicalMachines=\(canFleet.machines.count) models=\(cat.models.count) endpoints=\(epObs.endpoints.count) briefingIncidents=\(brief.criticalIncidents.count) execRuns=\(execOv.kpis.totalRuns) invRuns=\(inv.totalMatched) sankeyProjects=\(sankeyV7.availableProjects.count) matrixCells=\(cat.matrix?.count ?? 0) inTok=\(execOv.kpis.inputTokens ?? 0) outTok=\(execOv.kpis.outputTokens ?? 0) avgTps=\(String(format: "%.1f", cat.summary?.avgOutputTps ?? 0)) peakTps=\(String(format: "%.1f", cat.summary?.peakOutputTps ?? 0)) failCauses=\(optRel.failureDiagnostics?.rootCauses.count ?? 0) hotspots=\(optRel.failureDiagnostics?.hotspots.count ?? 0)")
         }
 
         if runTestEndpoint, let localEp = fleet.endpoints.first(where: { $0.machineId.contains("127.0.0.1") }) ?? fleet.endpoints.first {

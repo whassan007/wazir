@@ -72,12 +72,14 @@ struct SankeyCanvasView: View {
     }
 
     private func kpiStrip(summary: SankeySummaryDTO, unitLabel: String, scope: SankeyScopeDTO) -> some View {
-        HStack(spacing: 12) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 10)], spacing: 10) {
             kpiCard("Attempts", "\(summary.totalAttempts)", StudioTheme.textPrimary)
             kpiCard("Succeeded", "\(summary.succeeded)", StudioTheme.statusHealthy)
-            kpiCard("Local Tokens", formatTokens(summary.totalTokens), StudioTheme.accentCyan)
+            kpiCard("Input Tokens", formatTokens(summary.inputTokens ?? 0), StudioTheme.accentPrimary)
+            kpiCard("Output Tokens", formatTokens(summary.outputTokens ?? 0), StudioTheme.accentCyan)
+            kpiCard("Avg Throughput", summary.avgOutputTps.map { String(format: "%.1f tok/s", $0) } ?? "n/a", StudioTheme.statusInfo)
             kpiCard("Success Rate", "\(Int((summary.successRate * 100).rounded()))%", summary.successRate >= 0.5 ? StudioTheme.statusHealthy : StudioTheme.statusWarning)
-            kpiCard("Scope", "\(scope.matchedRuns)/\(scope.totalInLedger) (\(unitLabel))", StudioTheme.accentPrimary)
+            kpiCard("Scope", "\(scope.matchedRuns)/\(scope.totalInLedger) (\(unitLabel))", StudioTheme.accentViolet)
         }
     }
 
@@ -138,9 +140,15 @@ struct SankeyCanvasView: View {
                     guard let rect = nodeRects[node.id] else { continue }
                     let color: Color = node.label == "Succeeded" ? StudioTheme.statusHealthy : (node.label == "Failed" ? StudioTheme.statusCritical : StudioTheme.accentPrimary)
                     context.fill(Path(roundedRect: rect, cornerRadius: 4), with: .color(color))
-                    let labelX = node.column == maxCol ? rect.minX - 6 : rect.maxX + 6
+                    let shortLbl = node.label.count > 24 ? String(node.label.prefix(21)) + "..." : node.label
+                    let labelX = node.column == maxCol ? rect.minX - 8 : rect.maxX + 8
                     let anchor: UnitPoint = node.column == maxCol ? .trailing : .leading
-                    context.draw(Text(node.label).font(.caption2).foregroundStyle(StudioTheme.textPrimary), at: CGPoint(x: labelX, y: rect.midY), anchor: anchor)
+                    let estW = CGFloat(shortLbl.count) * 6.5 + 12
+                    let pillX = node.column == maxCol ? labelX - estW : labelX - 4
+                    let pillRect = CGRect(x: pillX, y: rect.midY - 9, width: estW, height: 18)
+                    context.fill(Path(roundedRect: pillRect, cornerRadius: 4), with: .color(StudioTheme.canvasBg.opacity(0.86)))
+                    context.stroke(Path(roundedRect: pillRect, cornerRadius: 4), with: .color(StudioTheme.borderSubtle.opacity(0.8)), lineWidth: 0.75)
+                    context.draw(Text(shortLbl).font(.caption2).foregroundStyle(StudioTheme.textPrimary), at: CGPoint(x: labelX, y: rect.midY), anchor: anchor)
                 }
             }
             .frame(minHeight: 360 * zoom)

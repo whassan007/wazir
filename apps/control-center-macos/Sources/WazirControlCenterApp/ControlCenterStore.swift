@@ -656,7 +656,8 @@ final class ControlCenterStore {
         async let c: Void = connectAndLoad()
         async let s: Void = loadSankey()
         async let d: Void = loadStudioData()
-        _ = await (c, s, d)
+        async let v7: Void = loadV7Observatories()
+        _ = await (c, s, d, v7)
     }
 
     func loadSankey() async {
