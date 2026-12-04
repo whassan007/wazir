@@ -6,6 +6,7 @@ import {
   BenchmarkAndAnalyticsService,
   ConfigRegistryService,
   ContextObservatoryService,
+  ControlCenterIntelligenceEngine,
   EXECUTION_PATTERNS,
   MissionControlEngine,
   PATTERN_CATALOG,
@@ -13,6 +14,7 @@ import {
   buildTopologyGraph,
   type ControlCenterService,
   type ReportFormat,
+  type SankeyLens,
   type TimeRangeFilter,
   type TopologyLens,
 } from '@wazir/core';
@@ -352,5 +354,77 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
       return;
     }
     res.json(report);
+  });
+
+  const intelligenceEngine = new ControlCenterIntelligenceEngine(options.service.store);
+
+  app.get('/api/v1/control-center/intelligence/sankey', requireViewer, (req: Request, res: Response) => {
+    const lens = (typeof req.query.lens === 'string' ? req.query.lens : 'attempts') as SankeyLens;
+    const windowHours = Number(req.query.windowHours ?? 24) || 24;
+    const machineId = typeof req.query.machineId === 'string' ? req.query.machineId : undefined;
+    const model = typeof req.query.model === 'string' ? req.query.model : undefined;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    res.json(intelligenceEngine.buildSankey(lens, windowHours, { machineId, model, status }));
+  });
+
+  app.get('/api/v1/control-center/intelligence/accounting', requireViewer, (req: Request, res: Response) => {
+    const windowHours = Number(req.query.windowHours ?? 24) || 24;
+    res.json(intelligenceEngine.getExecutionAccounting(windowHours));
+  });
+
+  app.get('/api/v1/control-center/intelligence/agent-graph', requireViewer, (req: Request, res: Response) => {
+    const windowHours = Number(req.query.windowHours ?? 24) || 24;
+    res.json(intelligenceEngine.getAgentGraph(windowHours));
+  });
+
+  app.get('/api/v1/control-center/runs/:id/replay', requireViewer, (req: Request, res: Response) => {
+    const id = String(req.params.id ?? '');
+    const replay = intelligenceEngine.getReplayTimeline(id);
+    if (!replay.run) {
+      res.status(404).json({ error: 'Run not found' });
+      return;
+    }
+    res.json(replay);
+  });
+
+  app.post('/api/v1/control-center/studio/validate', requireViewer, (req: Request, res: Response) => {
+    res.json(intelligenceEngine.validateStudioGraph(req.body ?? {}));
+  });
+
+  app.get('/api/v1/control-center/studio/templates', requireViewer, (_req: Request, res: Response) => {
+    res.json({
+      templates: [
+        {
+          id: 'distributed-fanout-verify',
+          name: 'Distributed Fanout & Verify',
+          description: 'Split prompt into parallel local worker shards, synthesize, and run verification gate.',
+          nodes: [
+            { id: 'trigger', kind: 'prompt_trigger', label: 'Prompt Trigger' },
+            { id: 'router', kind: 'fleet_router', label: 'Fleet Router (GX10/Jetson/Studio)' },
+            { id: 'synth', kind: 'aggregator', label: 'Result Synthesizer' },
+            { id: 'verify', kind: 'verification_gate', label: 'Verification Gate' },
+          ],
+          edges: [
+            { source: 'trigger', target: 'router' },
+            { source: 'router', target: 'synth' },
+            { source: 'synth', target: 'verify' },
+          ],
+        },
+        {
+          id: 'local-first-cascade',
+          name: 'Local-First Model Cascade',
+          description: 'Try local MLX/Ollama first, escalate to 35B/70B only on confidence drop.',
+          nodes: [
+            { id: 'trigger', kind: 'prompt_trigger', label: 'Prompt Trigger' },
+            { id: 'fast', kind: 'model_node', label: 'Local Fast (30B)' },
+            { id: 'heavy', kind: 'model_node', label: 'Local Heavy (35B-A3B)' },
+          ],
+          edges: [
+            { source: 'trigger', target: 'fast' },
+            { source: 'fast', target: 'heavy' },
+          ],
+        },
+      ],
+    });
   });
 }

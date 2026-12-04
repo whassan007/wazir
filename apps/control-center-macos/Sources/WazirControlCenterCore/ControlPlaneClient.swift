@@ -78,7 +78,7 @@ public actor ControlPlaneClient {
     private let sseSession: URLSession
     private let redirectDelegate: StrictRedirectDelegate
     private let decoder: JSONDecoder
-    private let encoder: JSONEncoder
+    internal let encoder: JSONEncoder
 
     private var cachedCredential: ResolvedCredential?
     private var credentialLoaded = false
@@ -378,7 +378,7 @@ public actor ControlPlaneClient {
 
     // MARK: - Internal Request Pipeline
 
-    private func performRequest<T: Decodable>(
+    internal func performRequest<T: Decodable>(
         url: URL,
         method: String,
         body: Data?,

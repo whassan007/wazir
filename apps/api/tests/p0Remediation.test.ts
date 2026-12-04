@@ -47,6 +47,12 @@ type Scope =
  * completeness test fails otherwise), so a new endpoint cannot ship without a decision.
  */
 const MATRIX: Record<string, Scope> = {
+  'GET /api/v1/control-center/intelligence/sankey': 'viewer',
+  'GET /api/v1/control-center/intelligence/accounting': 'viewer',
+  'GET /api/v1/control-center/intelligence/agent-graph': 'viewer',
+  'GET /api/v1/control-center/runs/:id/replay': 'viewer',
+  'POST /api/v1/control-center/studio/validate': 'viewer',
+  'GET /api/v1/control-center/studio/templates': 'viewer',
   'GET /health': 'public',
   'GET /ready': 'public',
   'GET /metrics': 'viewer',

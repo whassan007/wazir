@@ -14,3 +14,4 @@ export * from './adaptiveOptimizer.js';
 export * from './aiAnalystService.js';
 export * from './reportingService.js';
 export * from './fleetLedgerService.js';
+export * from './intelligenceEngine.js';

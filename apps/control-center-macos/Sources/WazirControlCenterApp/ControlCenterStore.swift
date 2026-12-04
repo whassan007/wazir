@@ -7,31 +7,46 @@ import WazirControlCenterCore
 @Observable
 final class ControlCenterStore {
     enum NavigationItem: String, CaseIterable, Identifiable {
+        case intelligence
+        case universe
         case overview
         case fleet
         case models
         case endpoints
         case runs
+        case studio
+        case optimization
+        case analyst
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
+            case .intelligence: return "Execution Flow"
+            case .universe: return "Fleet Universe"
             case .overview: return "Overview"
             case .fleet: return "Fleet"
             case .models: return "Models"
             case .endpoints: return "Endpoints"
-            case .runs: return "Runs"
+            case .runs: return "Runs & Replay"
+            case .studio: return "Workflow Studio"
+            case .optimization: return "Optimization Lab"
+            case .analyst: return "AI Analyst"
             }
         }
 
         var systemImage: String {
             switch self {
+            case .intelligence: return "arrow.triangle.branch"
+            case .universe: return "globe"
             case .overview: return "house"
-            case .fleet: return "network"
+            case .fleet: return "desktopcomputer"
             case .models: return "brain"
             case .endpoints: return "link"
             case .runs: return "play.circle"
+            case .studio: return "point.3.connected.trianglepath.dotted"
+            case .optimization: return "wand.and.stars"
+            case .analyst: return "sparkles"
             }
         }
     }
@@ -96,7 +111,7 @@ final class ControlCenterStore {
         case failed(String)
     }
 
-    var selectedNavigationItem: NavigationItem = .overview
+    var selectedNavigationItem: NavigationItem = .intelligence
     var connectionState: ConnectionState = .connecting
 
     var overviewState: SectionLoadState = .idle
@@ -116,6 +131,25 @@ final class ControlCenterStore {
     var selectedRunDetail: RunDetailResponse?
     var endpointTestResults: [String: EndpointTestResponse] = [:]
     var liveEvents: [ControlCenterSSEEvent] = []
+
+    // Studio & Intelligence State
+    var sankey: SankeyResultDTO?
+    var selectedLens: SankeyLens = .attempts
+    var selectedWindowHours: Int = 24
+    var accounting: ExecutionAccountingDTO?
+    var agentGraph: AgentGraphDTO?
+    var selectedReplay: ReplayTimelineDTO?
+    var recommendations: [OptimizationRecommendationDTO] = []
+    var studioTemplates: [StudioTemplateDTO] = []
+    var selectedTemplateId: String = ""
+    var studioNodes: [StudioNodeDTO] = []
+    var studioEdges: [StudioEdgeDTO] = []
+    var studioValidation: StudioGraphValidationDTO?
+    var analystQuestion: String = ""
+    var analystAnswer: AnalystAnswerDTO?
+    var inspectorTitle: String = "Inspector"
+    var inspectorJSON: String = "Select any node, flow, machine, or run to inspect."
+    var isCommandPalettePresented: Bool = false
 
     var apiBaseURL: String = ControlPlaneConfiguration.defaultLocalBaseURLString + ControlPlaneConfiguration.controlCenterPathPrefix
     var backendVersion: String?
@@ -156,6 +190,8 @@ final class ControlCenterStore {
         started = true
         writeLog("App launched build=\(appBuildIdentifier)")
         await connectAndLoad()
+        await loadSankey()
+        await loadStudioData()
     }
 
     func retry() {
@@ -517,6 +553,85 @@ final class ControlCenterStore {
             return .invalidAPIResponse("Not found: \(msg)")
         case .cancelled:
             return .partiallyAvailable("Request cancelled.")
+        }
+    }
+
+    func refresh() async {
+        await connectAndLoad()
+        await loadSankey()
+        await loadStudioData()
+    }
+
+    func loadSankey() async {
+        do {
+            sankey = try await client?.fetchSankey(lens: selectedLens, windowHours: selectedWindowHours)
+        } catch {
+            writeLog("loadSankey failed: \(error.localizedDescription)")
+        }
+    }
+
+    func loadStudioData() async {
+        async let accTask = try? client?.fetchAccounting(windowHours: selectedWindowHours)
+        async let graphTask = try? client?.fetchAgentGraph(windowHours: selectedWindowHours)
+        async let tmplTask = try? client?.fetchStudioTemplates()
+        async let recTask = try? client?.fetchOptimizationRecommendations()
+
+        if let acc = await accTask { accounting = acc }
+        if let g = await graphTask { agentGraph = g }
+        if let tmpl = await tmplTask {
+            studioTemplates = tmpl.templates
+            if studioNodes.isEmpty, let first = tmpl.templates.first {
+                selectStudioTemplate(id: first.id)
+            }
+        }
+        if let rec = await recTask { recommendations = rec.recommendations }
+    }
+
+    func loadRunReplay(id: String) async {
+        do {
+            guard let replay = try await client?.fetchRunReplay(id: id) else { return }
+            selectedReplay = replay
+            inspect(title: "Replay: \(id)", value: replay)
+        } catch {
+            writeLog("loadRunReplay failed: \(error.localizedDescription)")
+        }
+    }
+
+    func selectStudioTemplate(id: String) {
+        selectedTemplateId = id
+        if let tmpl = studioTemplates.first(where: { $0.id == id }) {
+            studioNodes = tmpl.nodes
+            studioEdges = tmpl.edges
+            studioValidation = nil
+        }
+    }
+
+    func validateCurrentStudioGraph() async {
+        do {
+            studioValidation = try await client?.validateStudioGraph(nodes: studioNodes, edges: studioEdges)
+        } catch {
+            writeLog("validateCurrentStudioGraph failed: \(error.localizedDescription)")
+        }
+    }
+
+    func askAnalyst() async {
+        let q = analystQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        do {
+            analystAnswer = try await client?.askAnalyst(question: q)
+        } catch {
+            writeLog("askAnalyst failed: \(error.localizedDescription)")
+        }
+    }
+
+    func inspect<T: Encodable>(title: String, value: T) {
+        inspectorTitle = title
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? enc.encode(value), let str = String(data: data, encoding: .utf8) {
+            inspectorJSON = str
+        } else {
+            inspectorJSON = String(describing: value)
         }
     }
 

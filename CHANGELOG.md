@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.6.0 — 2026-12-03
+
+**Release**: `v0.6.0`
+**Theme**: Wazir Fleet Intelligence Studio — Visual AI Infrastructure, 6-Lens Execution Sankey, Fleet Universe, Workflow Studio & Native macOS Studio
+
+- **Core Intelligence & Observability (`@wazir/core`, `@wazir/api`, `@wazir/design-tokens`)**:
+  - Added `ControlCenterIntelligenceEngine` (`buildSankey` across 6 lenses: `attempts`, `tokens`, `latency`, `cost`, `failures`, `context_pressure`; `getExecutionAccounting`; `getAgentGraph`; `getReplayTimeline`; `validateStudioGraph`) backed by the canonical `ControlCenterStore` SQLite ledger.
+  - Upgraded `AdaptiveOptimizerService` with 5 statistical detectors (oversized contexts, slow endpoints, high failure rates, unnecessary hosted spend, underutilized hardware) and `AiAnalystService` with evidence-cited Q&A and `chartSpec`.
+  - Registered 6 new `/api/v1/control-center/*` routes (`intelligence/sankey`, `intelligence/accounting`, `intelligence/agent-graph`, `runs/:id/replay`, `studio/validate`, `studio/templates`) and classified all of them in `apps/api/tests/p0Remediation.test.ts`.
+  - Exported `FLEET_STUDIO_TOKENS` (`dark` and `light` palettes) in `packages/design-tokens/src/tokens.ts`.
+- **Web Fleet Intelligence Studio (`apps/web/public/control-center/`, `apps/portal/index.html`)**:
+  - Transformed Control Center into a 4-zone Studio shell (Command Bar, 15-item Rail, Interactive SVG Sankey & Fleet Universe Canvas, Inspector Drawer, Timeline Bar, `Cmd+K` Command Palette, dark-first + light mode + reduced-motion support).
+  - Updated `apps/portal/index.html` with a Fleet Intelligence Studio showcase and explicitly labeled Synthetic Demonstration Data preview.
+- **Native macOS Fleet Intelligence Studio (`apps/control-center-macos/`)**:
+  - Added `StudioModels.swift` DTOs and `ControlPlaneClient` extensions, `StudioTheme.swift`, `SankeyCanvasView.swift`, `FleetUniverseCanvasView.swift`, `ObservatoryViews.swift`, `StudioAndReplayViews.swift`, `Cmd+K` Command Palette, and updated `ControlCenterStore.swift` / `ContentView.swift` / `WazirControlCenterApp.swift`.
+
 ## v0.5.1 — 2026-12-03
 
 **Release**: `v0.5.1`

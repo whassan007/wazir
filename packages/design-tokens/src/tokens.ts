@@ -27,6 +27,43 @@ export const BRAND_AUTHORITY = {
   },
 } as const;
 
+export const FLEET_STUDIO_TOKENS = {
+  dark: {
+    canvasBg: '#0b0f17',
+    panelBg: '#121824',
+    elevatedBg: '#192233',
+    borderSubtle: 'rgba(148, 163, 184, 0.16)',
+    borderFocus: 'rgba(56, 189, 248, 0.55)',
+    textPrimary: '#f8fafc',
+    textSecondary: '#94a3b8',
+    textMuted: '#64748b',
+    accentPrimary: '#38bdf8',
+    accentCyan: '#67e8f9',
+    statusHealthy: '#22c55e',
+    statusWarning: '#f59e0b',
+    statusCritical: '#ef4444',
+    statusInfo: '#60a5fa',
+    statusPurple: '#a78bfa',
+  },
+  light: {
+    canvasBg: '#f8fafc',
+    panelBg: '#ffffff',
+    elevatedBg: '#f1f5f9',
+    borderSubtle: 'rgba(15, 23, 42, 0.12)',
+    borderFocus: 'rgba(2, 132, 199, 0.55)',
+    textPrimary: '#0f172a',
+    textSecondary: '#475569',
+    textMuted: '#64748b',
+    accentPrimary: '#0284c7',
+    accentCyan: '#0891b2',
+    statusHealthy: '#16a34a',
+    statusWarning: '#d97706',
+    statusCritical: '#dc2626',
+    statusInfo: '#2563eb',
+    statusPurple: '#7c3aed',
+  },
+} as const;
+
 export type ThemeVariant = 'dark' | 'light' | 'dark-hc' | 'light-hc';
 
 export interface SemanticPalette {

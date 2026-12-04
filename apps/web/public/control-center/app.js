@@ -1,133 +1,190 @@
-import { renderTopologyView } from '/control-center/topology.js';
-import {
-  renderFleetView,
-  renderModelsView,
-  renderEndpointsView,
-  renderContextView,
-  renderAdaptersView,
-  renderOperationsView,
-} from '/control-center/views-infra.js';
-import {
-  renderMissionView,
-  renderPatternsView,
-  renderConfigsView,
-  renderAnalyticsView,
-  renderOptimizationView,
-  renderAnalystView,
-  renderReportsView,
-} from '/control-center/views-orch-intel.js';
+import { renderSankeyView } from '/control-center/viz-sankey.js';
+import { renderUniverseView } from '/control-center/viz-universe.js';
+import { renderOperationsView, renderRunsReplayView, renderAgentGraphView } from '/control-center/views-operations.js';
+import { renderFleetView, renderModelsView, renderEndpointsView, renderContextView, renderAdaptersView, renderAnalyticsView, renderOptimizationView, renderAnalystView, renderReportsView } from '/control-center/views-observatories.js';
+import { renderWorkflowStudioView } from '/control-center/views-studio.js';
 
-const NAV = [
-  { group: 'Operations', items: [['mission', 'Mission Control'], ['fleet', 'Fleet Overview'], ['operations', 'Live Operations'], ['topology', 'Topology Graph']] },
-  { group: 'Infrastructure', items: [['models', 'Models Matrix'], ['endpoints', 'Endpoints'], ['context', 'Context Observatory'], ['adapters', 'Adapter Observatory']] },
-  { group: 'Orchestration', items: [['patterns', 'Execution Patterns'], ['configs', 'Config Registry']] },
-  { group: 'Intelligence', items: [['analytics', 'Performance History'], ['optimization', 'Optimization Center'], ['analyst', 'AI Analyst'], ['reports', 'Reports']] },
+const rail = [
+  'intelligence',
+  'universe',
+  'fleet',
+  'operations',
+  'replay',
+  'agent-graph',
+  'models',
+  'endpoints',
+  'context',
+  'adapters',
+  'studio',
+  'analytics',
+  'optimization',
+  'analyst',
+  'reports'
 ];
 
-const state = { view: 'fleet', overview: null, machines: [], endpoints: [], models: [], runs: [] };
+let currentView = 'intelligence';
+let theme = localStorage.getItem('wazir_theme') || 'dark';
+let inspectorData = null;
 
-async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+const views = {
+  intelligence: renderSankeyView,
+  universe: renderUniverseView,
+  fleet: renderFleetView,
+  operations: renderOperationsView,
+  replay: renderRunsReplayView,
+  'agent-graph': renderAgentGraphView,
+  models: renderModelsView,
+  endpoints: renderEndpointsView,
+  context: renderContextView,
+  adapters: renderAdaptersView,
+  studio: renderWorkflowStudioView,
+  analytics: renderAnalyticsView,
+  optimization: renderOptimizationView,
+  analyst: renderAnalystView,
+  reports: renderReportsView
+};
+
+function api(path, opts = {}) {
+  const token = localStorage.getItem('wazir_api_token');
+  const headers = { ...opts.headers };
+  
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  
+  return fetch(`${location.origin}${path}`, {
     ...opts,
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-}
-
-function logFeed(msg) {
-  const el = document.getElementById('cc-feed');
-  const line = document.createElement('div');
-  line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
-  el.prepend(line);
-}
-
-function showInspector(title, data) {
-  document.getElementById('cc-inspector').innerHTML = `
-    <h3 style="margin-top:0;">${title}</h3>
-    <pre style="white-space:pre-wrap;font-size:12px;color:var(--cc-muted);">${JSON.stringify(data, null, 2)}</pre>
-  `;
-}
-
-function renderSidebar() {
-  const sb = document.getElementById('cc-sidebar');
-  sb.innerHTML = NAV.map(g => `
-    <div class="cc-nav-group">
-      <div class="cc-nav-title">${g.group}</div>
-      ${g.items.map(([id, label]) => `<button class="cc-nav-btn ${state.view === id ? 'active' : ''}" data-view="${id}">${label}</button>`).join('')}
-    </div>
-  `).join('');
-  sb.querySelectorAll('[data-view]').forEach(btn => {
-    btn.onclick = () => {
-      state.view = btn.dataset.view;
-      history.pushState({}, '', `/control-center/${state.view}`);
-      renderSidebar();
-      renderMain();
-    };
+    headers
+  }).then(async response => {
+    if (response.status === 401) {
+      showAuthPrompt();
+      throw new Error('Unauthorized');
+    }
+    return response.json();
   });
 }
 
-async function refreshData() {
-  const [overview, fleet, modelsRes, runsRes] = await Promise.all([
-    api('/api/v1/control-center/overview'),
-    api('/api/v1/control-center/fleet'),
-    api('/api/v1/control-center/models'),
-    api('/api/v1/control-center/runs'),
-  ]);
-  state.overview = overview;
-  state.machines = fleet.machines || [];
-  state.endpoints = fleet.endpoints || [];
-  state.models = modelsRes.models || [];
-  state.runs = runsRes.runs || [];
-}
-
-async function renderMain() {
-  const main = document.getElementById('cc-main');
-  const map = {
-    fleet: () => renderFleetView(main, state, api, showInspector),
-    models: () => renderModelsView(main, state, api, showInspector),
-    endpoints: () => renderEndpointsView(main, state, api, showInspector),
-    context: () => renderContextView(main, state, api),
-    adapters: () => renderAdaptersView(main, state, api),
-    operations: () => renderOperationsView(main, state, api, refreshData),
-    topology: () => renderTopologyView(main, state, api, n => showInspector(n.label, n)),
-    mission: () => renderMissionView(main, state, api, refreshData),
-    patterns: () => renderPatternsView(main, state, api),
-    configs: () => renderConfigsView(main, state, api),
-    analytics: () => renderAnalyticsView(main, state, api),
-    optimization: () => renderOptimizationView(main, state, api),
-    analyst: () => renderAnalystView(main, state, api),
-    reports: () => renderReportsView(main, state, api),
-  };
-  await (map[state.view] || map.fleet)();
-}
-
-function connectSse() {
-  const badge = document.getElementById('sse-badge');
-  const es = new EventSource('/api/v1/control-center/events');
-  es.onopen = () => { badge.textContent = 'Live SSE'; };
-  es.onerror = () => { badge.textContent = 'Reconnecting…'; };
-  for (const evt of ['fleet.discovered', 'endpoint.tested', 'run.created', 'run.completed', 'run.failed']) {
-    es.addEventListener(evt, async e => {
-      logFeed(`${evt}: ${e.data.slice(0, 120)}`);
-      await refreshData();
-      await renderMain();
-    });
+function showAuthPrompt() {
+  const authBar = document.getElementById('cc-auth-bar');
+  if (!authBar) {
+    const bar = document.createElement('div');
+    bar.id = 'cc-auth-bar';
+    bar.innerHTML = `
+      <input type="password" id="token-input" placeholder="Enter API token">
+      <button onclick="saveToken()">Save</button>
+    `;
+    document.body.appendChild(bar);
   }
 }
 
-document.getElementById('discover-btn').onclick = async () => {
-  logFeed('Discovering fleet...');
-  await api('/api/v1/control-center/fleet/discover', { method: 'POST', body: JSON.stringify({ probeInference: false }) });
-  await refreshData();
-  await renderMain();
-};
+function saveToken() {
+  const token = document.getElementById('token-input').value;
+  localStorage.setItem('wazir_api_token', token);
+  document.getElementById('cc-auth-bar').remove();
+}
 
-(async () => {
-  const seg = location.pathname.split('/').filter(Boolean)[1];
-  if (seg) state.view = seg;
-  renderSidebar();
-  await refreshData();
-  await renderMain();
-  connectSse();
-})();
+function setInspector(title, data) {
+  inspectorData = { title, data };
+  renderInspector();
+}
+
+function renderInspector() {
+  const inspector = document.getElementById('inspector');
+  if (!inspector) return;
+  
+  if (inspectorData) {
+    inspector.innerHTML = `
+      <h3>${inspectorData.title}</h3>
+      <pre>${JSON.stringify(inspectorData.data, null, 2)}</pre>
+    `;
+  } else {
+    inspector.innerHTML = '';
+  }
+}
+
+function renderCommandBar() {
+  const commandBar = document.createElement('div');
+  commandBar.id = 'command-bar';
+  commandBar.innerHTML = `
+    <h1>${currentView}</h1>
+    <button id="cmd-k">Cmd+K</button>
+    <button onclick="toggleTheme()">Theme</button>
+    <button onclick="refreshView()">Refresh</button>
+  `;
+  document.body.appendChild(commandBar);
+}
+
+function toggleTheme() {
+  theme = theme === 'light' ? 'dark' : 'light';
+  localStorage.setItem('wazir_theme', theme);
+  document.body.className = theme;
+}
+
+function refreshView() {
+  renderView(currentView);
+}
+
+function renderView(view) {
+  currentView = view;
+  const container = document.getElementById('app-container');
+  if (container) {
+    container.innerHTML = '';
+    views[view](container);
+  }
+  document.querySelector('#command-bar h1').textContent = view;
+}
+
+function showCommandPalette() {
+  const palette = document.createElement('div');
+  palette.id = 'command-palette';
+  palette.innerHTML = `
+    <input type="text" id="palette-input" placeholder="Type to search views...">
+    <ul id="palette-list"></ul>
+  `;
+  document.body.appendChild(palette);
+  
+  const input = document.getElementById('palette-input');
+  const list = document.getElementById('palette-list');
+  
+  input.addEventListener('input', () => {
+    const query = input.value.toLowerCase();
+    list.innerHTML = rail
+      .filter(view => view.includes(query))
+      .map(view => `<li onclick="selectView('${view}')">${view}</li>`)
+      .join('');
+  });
+  
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      e.preventDefault();
+      input.focus();
+    }
+  });
+}
+
+function selectView(view) {
+  renderView(view);
+  document.getElementById('command-palette').remove();
+}
+
+function init() {
+  const appContainer = document.createElement('div');
+  appContainer.id = 'app-container';
+  document.body.appendChild(appContainer);
+  
+  const inspector = document.createElement('div');
+  inspector.id = 'inspector';
+  document.body.appendChild(inspector);
+  
+  renderCommandBar();
+  renderView(currentView);
+  
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      e.preventDefault();
+      showCommandPalette();
+    }
+  });
+}
+
+init();

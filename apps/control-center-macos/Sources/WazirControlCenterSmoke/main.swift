@@ -87,6 +87,10 @@ struct WazirControlCenterSmoke {
             let history = try await client.fetchAnalyticsHistory()
             let recs = try await client.fetchOptimizationRecommendations()
             print("SWIFT_ALL_ENDPOINTS_OK endpoints=\(eps.endpoints.count) topoNodes=\(topo.nodes.count) adapters=\(adapters.adapters.count) patterns=\(patterns.patterns.count) configs=\(configs.versions.count) history=\(history.records.count) recs=\(recs.recommendations.count)")
+            let sankey = try await client.fetchSankey()
+            let acc = try await client.fetchAccounting()
+            let templates = try await client.fetchStudioTemplates()
+            print("SWIFT_STUDIO_ENDPOINTS_OK attempts=\(sankey.summary.totalAttempts) sankeyNodes=\(sankey.nodes.count) sankeyLinks=\(sankey.links.count) accountingRuns=\(acc.totalRuns) templates=\(templates.templates.count)")
         }
 
         if runTestEndpoint, let localEp = fleet.endpoints.first(where: { $0.machineId.contains("127.0.0.1") }) ?? fleet.endpoints.first {

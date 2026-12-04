@@ -2,12 +2,16 @@ import type { PerformanceHistoryRecord } from './controlCenterStore.js';
 
 export interface OptimizationRecommendation {
   id: string;
-  category: string;
+  category: 'context' | 'endpoint' | 'failure' | 'cost' | 'hardware';
   title: string;
-  currentConfig: Record<string, unknown>;
-  proposedConfig: Record<string, unknown>;
+  currentConfig: Record<string, any>;
+  proposedConfig: Record<string, any>;
   evidenceCount: number;
-  estimatedImprovement: string;
+  estimatedImprovement: {
+    performance?: number;
+    cost?: number;
+    reliability?: number;
+  };
   confidence: number;
   risks: string[];
   rollbackProcedure: string;
@@ -15,53 +19,245 @@ export interface OptimizationRecommendation {
 
 export class AdaptiveOptimizerService {
   analyze(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
+    return AdaptiveOptimizerService.analyze(records);
+  }
+
+  static analyze(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
     const recommendations: OptimizationRecommendation[] = [];
     
-    // Analyze oversized contexts
-    const oversizedContexts = this.detectOversizedContexts(records);
-    recommendations.push(...oversizedContexts);
+    // 1. Detect Oversized Contexts
+    recommendations.push(...this.detectOversizedContexts(records));
     
-    // Analyze slow endpoints
-    const slowEndpoints = this.detectSlowEndpoints(records);
-    recommendations.push(...slowEndpoints);
+    // 2. Detect Slow Endpoints
+    recommendations.push(...this.detectSlowEndpoints(records));
     
-    // Analyze high failure rates
-    const highFailureRates = this.detectHighFailureRates(records);
-    recommendations.push(...highFailureRates);
+    // 3. Detect High Failure Rates
+    recommendations.push(...this.detectHighFailureRates(records));
     
-    // Analyze unnecessary hosted spend
-    const unnecessarySpend = this.detectUnnecessaryHostedSpend(records);
-    recommendations.push(...unnecessarySpend);
+    // 4. Detect Unnecessary Hosted Spend
+    recommendations.push(...this.detectUnnecessaryHostedSpend(records));
     
-    // Analyze underutilized local hardware
-    const underutilizedHardware = this.detectUnderutilizedHardware(records);
-    recommendations.push(...underutilizedHardware);
+    // 5. Detect Underutilized Hardware
+    recommendations.push(...this.detectUnderutilizedHardware(records));
     
     return recommendations;
   }
-  
-  private detectOversizedContexts(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
-    // Implementation for detecting oversized contexts
+
+  private static detectOversizedContexts(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
+    const modelGroups = records.reduce((acc, record) => {
+      if (!acc[record.model_id]) acc[record.model_id] = [];
+      acc[record.model_id].push(record);
+      return acc;
+    }, {} as Record<string, PerformanceHistoryRecord[]>);
+
+    const recommendations: OptimizationRecommendation[] = [];
+
+    for (const [modelId, modelRecords] of Object.entries(modelGroups)) {
+      if (modelRecords.length < 2) continue;
+
+      const avgInputTokens = modelRecords.reduce((sum, r) => sum + r.input_tokens, 0) / modelRecords.length;
+      const passRate = modelRecords.filter(r => r.passed).length / modelRecords.length;
+
+      if (avgInputTokens > 8000 && passRate < 0.8) {
+        recommendations.push({
+          id: `context-${modelId}`,
+          category: 'context',
+          title: 'Context Size Optimization Recommended',
+          currentConfig: { 
+            modelId, 
+            avgInputTokens,
+            passRate 
+          },
+          proposedConfig: { 
+            contextCompaction: true,
+            chunkingStrategy: 'token-based'
+          },
+          evidenceCount: modelRecords.length,
+          estimatedImprovement: {
+            performance: 0.3,
+            cost: 0.2
+          },
+          confidence: 0.85,
+          risks: ['Potential loss of context information', 'Model accuracy degradation'],
+          rollbackProcedure: 'Revert to original context size and disable chunking'
+        });
+      }
+    }
+
+    return recommendations;
+  }
+
+  private static detectSlowEndpoints(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
+    const endpointGroups = records.reduce((acc, record) => {
+      const key = `${record.machine_id}:${record.model_id}`;
+      if (!acc[key]) acc[key] = [];
+      acc[key].push(record);
+      return acc;
+    }, {} as Record<string, PerformanceHistoryRecord[]>);
+
+    const recommendations: OptimizationRecommendation[] = [];
+
+    for (const [key, endpointRecords] of Object.entries(endpointGroups)) {
+      if (endpointRecords.length < 2) continue;
+
+      const avgDuration = endpointRecords.reduce((sum, r) => sum + r.duration_ms, 0) / endpointRecords.length;
+      const avgTTFT = endpointRecords.reduce((sum, r) => sum + r.ttft_ms, 0) / endpointRecords.length;
+
+      if (avgDuration > 15000 || avgTTFT > 3000) {
+        const [machineId, modelId] = key.split(':');
+        recommendations.push({
+          id: `endpoint-${key}`,
+          category: 'endpoint',
+          title: 'Endpoint Performance Bottleneck Detected',
+          currentConfig: { 
+            machineId, 
+            modelId,
+            avgDuration,
+            avgTTFT
+          },
+          proposedConfig: { 
+            routingStrategy: 'local-faster',
+            endpointPriority: 'local-first'
+          },
+          evidenceCount: endpointRecords.length,
+          estimatedImprovement: {
+            performance: 0.6,
+            reliability: 0.4
+          },
+          confidence: 0.9,
+          risks: ['Potential routing complexity', 'Increased local load'],
+          rollbackProcedure: 'Revert to original routing strategy and disable local priority'
+        });
+      }
+    }
+
+    return recommendations;
+  }
+
+  private static detectHighFailureRates(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
+    const endpointGroups = records.reduce((acc, record) => {
+      const key = `${record.machine_id}:${record.model_id}`;
+      if (!acc[key]) acc[key] = [];
+      acc[key].push(record);
+      return acc;
+    }, {} as Record<string, PerformanceHistoryRecord[]>);
+
+    const recommendations: OptimizationRecommendation[] = [];
+
+    for (const [key, endpointRecords] of Object.entries(endpointGroups)) {
+      if (endpointRecords.length < 3) continue;
+
+      const failureRate = endpointRecords.filter(r => !r.passed).length / endpointRecords.length;
+
+      if (failureRate > 0.25) {
+        const [machineId, modelId] = key.split(':');
+        recommendations.push({
+          id: `failure-${key}`,
+          category: 'failure',
+          title: 'High Failure Rate Detected - Circuit Breaker Recommended',
+          currentConfig: { 
+            machineId, 
+            modelId,
+            failureRate,
+            totalSamples: endpointRecords.length
+          },
+          proposedConfig: { 
+            circuitBreakerEnabled: true,
+            fallbackStrategy: 'load-balanced'
+          },
+          evidenceCount: endpointRecords.length,
+          estimatedImprovement: {
+            reliability: 0.7,
+            performance: 0.3
+          },
+          confidence: 0.88,
+          risks: ['Potential service unavailability', 'Increased latency during fallback'],
+          rollbackProcedure: 'Disable circuit breaker and revert to normal routing'
+        });
+      }
+    }
+
+    return recommendations;
+  }
+
+  private static detectUnnecessaryHostedSpend(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
+    const totalCost = records.reduce((sum, r) => sum + r.cost_usd, 0);
+    const localRecords = records.filter(r => r.cost_usd === 0);
+
+    if (totalCost > 0 && localRecords.length > 0) {
+      return [{
+        id: 'cost-spend-shift',
+        category: 'cost',
+        title: 'Unnecessary Hosted Spend Detected',
+        currentConfig: { 
+          totalCost,
+          localWorkloads: localRecords.length
+        },
+        proposedConfig: { 
+          workloadShiftStrategy: 'local-first',
+          costOptimization: true
+        },
+        evidenceCount: records.length,
+        estimatedImprovement: {
+          cost: 0.5
+        },
+        confidence: 0.92,
+        risks: ['Potential performance degradation', 'Resource allocation issues'],
+        rollbackProcedure: 'Revert to original workload distribution strategy'
+      }];
+    }
+
     return [];
   }
-  
-  private detectSlowEndpoints(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
-    // Implementation for detecting slow endpoints
-    return [];
-  }
-  
-  private detectHighFailureRates(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
-    // Implementation for detecting high failure rates
-    return [];
-  }
-  
-  private detectUnnecessaryHostedSpend(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
-    // Implementation for detecting unnecessary hosted spend
-    return [];
-  }
-  
-  private detectUnderutilizedHardware(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
-    // Implementation for detecting underutilized local hardware
+
+  private static detectUnderutilizedHardware(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
+    const machineGroups = records.reduce((acc, record) => {
+      if (!acc[record.machine_id]) acc[record.machine_id] = [];
+      acc[record.machine_id].push(record);
+      return acc;
+    }, {} as Record<string, PerformanceHistoryRecord[]>);
+
+    const machineRunCounts = Object.entries(machineGroups).map(([machineId, machineRecords]) => ({
+      machineId,
+      count: machineRecords.length
+    }));
+
+    if (machineRunCounts.length < 2) return [];
+
+    const totalRuns = machineRunCounts.reduce((sum, m) => sum + m.count, 0);
+    machineRunCounts.sort((a, b) => b.count - a.count);
+
+    const topMachine = machineRunCounts[0];
+    const bottomMachine = machineRunCounts[machineRunCounts.length - 1];
+
+    if (topMachine.count / totalRuns > 0.7 && 
+        bottomMachine.count / totalRuns < 0.15 && 
+        totalRuns >= 5) {
+      return [{
+        id: 'hardware-rebalance',
+        category: 'hardware',
+        title: 'Hardware Underutilization Detected',
+        currentConfig: { 
+          topMachineId: topMachine.machineId,
+          topMachineCount: topMachine.count,
+          bottomMachineId: bottomMachine.machineId,
+          bottomMachineCount: bottomMachine.count
+        },
+        proposedConfig: { 
+          rebalancingStrategy: 'load-distribution',
+          workloadRedistribution: true
+        },
+        evidenceCount: totalRuns,
+        estimatedImprovement: {
+          performance: 0.4,
+          reliability: 0.3
+        },
+        confidence: 0.87,
+        risks: ['Potential migration complexity', 'Temporary performance impact'],
+        rollbackProcedure: 'Revert to original workload distribution and disable rebalancing'
+      }];
+    }
+
     return [];
   }
 }
