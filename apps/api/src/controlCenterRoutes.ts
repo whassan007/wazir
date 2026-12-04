@@ -10,6 +10,7 @@ import {
   EXECUTION_PATTERNS,
   IntelligenceV7Service,
   MissionControlEngine,
+  OptimizationActionsService,
   PATTERN_CATALOG,
   ReportingService,
   SetupDiscoveryService,
@@ -257,6 +258,7 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
   const missionEngine = new MissionControlEngine();
   const benchmarkSvc = new BenchmarkAndAnalyticsService(options.service.store);
   const optimizerSvc = new AdaptiveOptimizerService();
+  const optimizationActionsSvc = new OptimizationActionsService();
   const analystSvc = new AiAnalystService(options.service.store);
   const reportingSvc = new ReportingService(options.service.store);
 
@@ -356,6 +358,7 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
       id: rc.id,
       title: `Fix: ${rc.title}`,
       category: 'failure',
+      severity: rc.severity,
       sampleSize: rc.failureCount,
       evidenceStatus: rc.failureCount >= 5 ? 'measured' : 'experiment_recommended',
       baselineMetric: `${rc.failureCount} failures (${Math.round(rc.shareOfFailures * 100)}% of failures) · ${Math.round(rc.wastedTokens / 1000)}K wasted tok`,
@@ -363,6 +366,7 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
       confidence: rc.severity === 'critical' ? 0.92 : 0.85,
       risks: [rc.whyItHappens],
       rollbackProcedure: 'Revert routing/prompt guard to previous policy version',
+      fixSnippet: rc.fixSnippet,
       lifecycleState: 'proposed',
     }));
     const baseCandidates = base.map(r => {
@@ -374,6 +378,7 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
         id: r.id,
         title: r.title,
         category: r.category,
+        severity: r.confidence >= 0.9 ? 'critical' : r.confidence >= 0.8 ? 'high' : 'medium',
         sampleSize: r.evidenceCount,
         evidenceStatus: r.evidenceCount >= 10 ? 'measured' : 'experiment_recommended',
         baselineMetric: baselineStr || `${r.evidenceCount} samples`,
@@ -381,13 +386,18 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
         confidence: r.confidence,
         risks: r.risks,
         rollbackProcedure: r.rollbackProcedure,
+        fixSnippet: '',
         lifecycleState: 'proposed',
       };
     });
     const prioritizeFailures = ['reliability', 'balanced', 'token_efficiency', 'quality'].includes(goal);
-    const candidates = prioritizeFailures
+    const candidates = (prioritizeFailures
       ? [...failureCandidates, ...baseCandidates]
-      : [...baseCandidates, ...failureCandidates];
+      : [...baseCandidates, ...failureCandidates]
+    ).map(c => {
+      const persisted = optimizationActionsSvc.getLifecycle(c.id);
+      return persisted ? { ...c, lifecycleState: persisted.state, workflow: persisted.workflow } : c;
+    });
     const fleet = v7Svc.identity.getCanonicalFleet();
     const paretoPoints = fleet.machines
       .filter(m => m.totalRuns > 0)
@@ -410,11 +420,39 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
   app.post('/api/v1/control-center/optimization/action', options.auth.requireOperator, (req: Request, res: Response) => {
     const id = typeof req.body?.id === 'string' ? req.body.id : '';
     const action = typeof req.body?.action === 'string' ? req.body.action : 'approved';
+    const title = typeof req.body?.title === 'string' ? req.body.title : id;
+    const candidateAction = typeof req.body?.candidateAction === 'string' ? req.body.candidateAction : undefined;
     if (!id) {
       res.status(400).json({ error: 'id is required' });
       return;
     }
-    res.json({ id, lifecycleState: action, updatedAt: new Date().toISOString() });
+    // Approving a candidate generates (and attaches) a concrete fan-out workflow for it,
+    // using the same DAG generator as Workflow Studio, instead of only flipping a status flag.
+    const workflow = action === 'approved'
+      ? v7Svc.generateWorkflowFromPrompt(candidateAction ? `${title}: ${candidateAction}` : title)
+      : undefined;
+    const entry = optimizationActionsSvc.setLifecycle(id, action, workflow);
+    res.json({ id, lifecycleState: entry.state, updatedAt: entry.updatedAt, workflow: entry.workflow });
+  });
+
+  app.post('/api/v1/control-center/optimization/fix', options.auth.requireOperator, (req: Request, res: Response) => {
+    const id = typeof req.body?.id === 'string' ? req.body.id : '';
+    const command = typeof req.body?.command === 'string' ? req.body.command : '';
+    if (!id || !command) {
+      res.status(400).json({ error: 'id and command are required' });
+      return;
+    }
+    const job = optimizationActionsSvc.startFix(id, command);
+    res.json(job);
+  });
+
+  app.get('/api/v1/control-center/optimization/fix/:jobId', requireViewer, (req: Request, res: Response) => {
+    const job = optimizationActionsSvc.getJob(String(req.params.jobId));
+    if (!job) {
+      res.status(404).json({ error: 'job not found' });
+      return;
+    }
+    res.json(job);
   });
 
   app.post('/api/v1/control-center/analyst/ask', requireViewer, (req: Request, res: Response) => {

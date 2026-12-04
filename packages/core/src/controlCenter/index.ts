@@ -11,6 +11,7 @@ export * from './configRegistry.js';
 export * from './missionControlEngine.js';
 export * from './benchmarkAndAnalyticsService.js';
 export * from './adaptiveOptimizer.js';
+export * from './optimizationActionsService.js';
 export * from './aiAnalystService.js';
 export * from './reportingService.js';
 export * from './fleetLedgerService.js';

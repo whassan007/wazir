@@ -69,6 +69,8 @@ const MATRIX: Record<string, Scope> = {
   'GET /api/v1/control-center/analyst/briefing': 'viewer',
   'POST /api/v1/control-center/optimization/analyze': 'viewer',
   'POST /api/v1/control-center/optimization/action': 'operator',
+  'POST /api/v1/control-center/optimization/fix': 'operator',
+  'GET /api/v1/control-center/optimization/fix/:jobId': 'viewer',
   'GET /health': 'public',
   'GET /ready': 'public',
   'GET /metrics': 'viewer',

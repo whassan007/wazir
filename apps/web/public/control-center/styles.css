@@ -205,3 +205,113 @@ html, body {
   padding: 16px;
   background: var(--accent-cyan);
 }
+
+.btn-success {
+  background: var(--accent-green);
+  color: #06230f;
+}
+
+.btn-danger {
+  background: var(--accent-red);
+  color: #2a0505;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-sm {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.severity-critical {
+  background: var(--accent-red);
+  color: #2a0505;
+}
+
+.severity-high {
+  background: var(--accent-orange);
+  color: #2a1700;
+}
+
+.severity-medium {
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.lifecycle-proposed {
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.lifecycle-approved {
+  background: var(--accent-green);
+  color: #06230f;
+}
+
+.lifecycle-rejected {
+  background: var(--accent-red);
+  color: #2a0505;
+}
+
+.terminal-output {
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: #05070c;
+  color: #a7f3d0;
+  border-radius: 6px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.terminal-output.failed {
+  color: #fca5a5;
+}
+
+.workflow-output {
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: var(--bg-canvas);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.export-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.export-modal {
+  width: min(720px, 92vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  background: var(--bg-panel);
+  border-radius: 10px;
+}
+
+.export-modal textarea {
+  flex: 1;
+  min-height: 320px;
+  resize: vertical;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  border: 1px solid var(--bg-elevated);
+  border-radius: 6px;
+  padding: 10px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+}

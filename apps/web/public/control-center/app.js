@@ -62,7 +62,16 @@ function api(path, opts = {}) {
       showAuthPrompt();
       throw new Error('Unauthorized');
     }
-    return response.json();
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    if (!response.ok) {
+      throw new Error(body?.error || `Request failed (${response.status})`);
+    }
+    return body;
   });
 }
 
