@@ -4,6 +4,7 @@ import WazirControlCenterCore
 
 struct OverviewDashboardView: View {
     @Bindable var store: ControlCenterStore
+    @State private var copyFeedback: String?
 
     var body: some View {
         ScrollView {
@@ -240,10 +241,41 @@ struct OverviewDashboardView: View {
     }
 
     private func incidentsCard(_ incidents: [BriefingIncidentDTO]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Operational Incidents & Next Actions")
-                .font(.subheadline.bold())
-                .foregroundStyle(StudioTheme.textPrimary)
+        let critical = CriticalIssuesExporter.filterCritical(incidents)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Operational Incidents & Next Actions")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(StudioTheme.textPrimary)
+                Spacer()
+                if let feedback = copyFeedback {
+                    Text(feedback)
+                        .font(.caption2.bold())
+                        .foregroundStyle(StudioTheme.statusHealthy)
+                }
+                Menu {
+                    Button {
+                        copyBriefingCriticalIssues(critical, format: .text)
+                    } label: {
+                        Label("Copy as Text", systemImage: "doc.plaintext")
+                    }
+                    Button {
+                        copyBriefingCriticalIssues(critical, format: .csv)
+                    } label: {
+                        Label("Copy as CSV", systemImage: "tablecells")
+                    }
+                    Button {
+                        copyBriefingCriticalIssues(critical, format: .json)
+                    } label: {
+                        Label("Copy as JSON", systemImage: "curlybraces")
+                    }
+                } label: {
+                    Label("Copy Critical Issues (\(critical.count))", systemImage: "doc.on.doc")
+                }
+                .menuStyle(.borderedButton)
+                .controlSize(.small)
+                .disabled(critical.isEmpty)
+            }
             ForEach(incidents) { inc in
                 HStack {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -263,6 +295,13 @@ struct OverviewDashboardView: View {
             }
         }
         .studioCard()
+    }
+
+    private func copyBriefingCriticalIssues(_ critical: [BriefingIncidentDTO], format: CriticalIssuesExportFormat) {
+        let payload = CriticalIssuesExporter.format(briefingIncidents: critical, format: format)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(payload, forType: .string)
+        copyFeedback = "Copied \(critical.count) (\(format.displayName))"
     }
 
     private func formatTokens(_ n: Int) -> String {

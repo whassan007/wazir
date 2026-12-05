@@ -48,11 +48,12 @@ export const readTool: Tool = {
         explicitLimit === undefined && hasMore
           ? `${body}\n[Showing lines ${offset}-${offset + slice.length - 1} of ${lines.length}. Call read with offset=${offset + slice.length} to read more.]`
           : body;
+      const fileHash = hashContent(raw);
       return {
         ok: true,
         output,
         durationMs: Date.now() - started,
-        metadata: { totalLines: lines.length, returnedLines: slice.length },
+        metadata: { totalLines: lines.length, returnedLines: slice.length, fileHash },
       };
     } catch (error) {
       return { ok: false, output: '', error: errorMessage(error), durationMs: Date.now() - started };
@@ -140,6 +141,7 @@ export const editTool: Tool = {
         oldString: { type: 'string', description: 'Text to replace' },
         newString: { type: 'string', description: 'Replacement text' },
         replaceAll: { type: 'boolean', description: 'Replace every occurrence' },
+        expectedHash: { type: 'string', description: 'Optional SHA-256 hash of expected file content for optimistic concurrency' },
       },
       required: ['path', 'oldString', 'newString'],
     },
@@ -169,6 +171,15 @@ export const editTool: Tool = {
         resolved = result.resolved;
         mutation.existedBefore = true;
         mutation.beforeHash = hashContent(raw);
+        if (typeof input.expectedHash === 'string' && input.expectedHash.trim() && input.expectedHash.trim() !== mutation.beforeHash) {
+          return {
+            ok: false,
+            output: '',
+            error: `STALE_FILE_REVISION: expected SHA-256 ${input.expectedHash.trim()}, found ${mutation.beforeHash} on disk. Re-read ${filePath} before editing.`,
+            durationMs: Date.now() - started,
+            fileMutations: [mutation],
+          };
+        }
       } catch (error) {
         return { ok: false, output: '', error: errorMessage(error), durationMs: Date.now() - started, fileMutations: [mutation] };
       }

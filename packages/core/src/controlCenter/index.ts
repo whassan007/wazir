@@ -22,3 +22,17 @@ export * from './modelCatalogService.js';
 export * from './failureDiagnosticsService.js';
 export * from './endpointObservatoryService.js';
 export * from './intelligenceV7Service.js';
+export * from './fleetSecurityGuard.js';
+export * from './fleetLogCollectorService.js';
+export * from './fleetCurrencyService.js';
+export * from './remoteModelManagerService.js';
+export * from './compatibilityService.js';
+export * from './remediationEngineService.js';
+export * from './failureTaxonomy.js';
+export {
+  EndpointCircuitBreaker,
+  type CircuitState as EndpointCircuitState,
+  type FallbackSelectionResult,
+} from './endpointCircuitBreaker.js';
+export * from './endpointBottleneckService.js';
+export * from './deploymentEffectivenessService.js';

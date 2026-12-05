@@ -86,6 +86,14 @@ export interface RuntimeHealthProjection {
   lastCheckedAt?: string;
 }
 
+export interface ContextProfile {
+  advertisedCapacityTokens?: number;
+  configuredRuntimeCapacityTokens?: number;
+  allocatedContextTokens?: number;
+  empiricallyValidatedContextTokens?: number;
+  schedulerEligibleContextTokens?: number;
+}
+
 export interface ModelHealthProjection {
   instanceId: string;
   modelId: string;
@@ -98,6 +106,7 @@ export interface ModelHealthProjection {
   ready: boolean;
   lifecycleState: string;
   contextLimit?: number;
+  contextProfile?: ContextProfile;
   currentReservations: { count: number; memoryBytes: number };
   memoryEstimateBytes?: number;
   lastSuccessfulInference?: string;

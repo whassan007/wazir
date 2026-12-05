@@ -14,6 +14,11 @@ export function startLocalHeartbeat(
   load: () => NonNullable<Parameters<ComputerRegistry['heartbeat']>[1]>['load'],
   intervalMs = 15_000,
 ): () => void {
+  try {
+    computers.heartbeat(computerId, { load: load() });
+  } catch {
+    // ignore initial probe error; timer will retry
+  }
   const timer = setInterval(() => { computers.heartbeat(computerId, { load: load() }); }, intervalMs);
   timer.unref?.();
   return () => clearInterval(timer);

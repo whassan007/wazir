@@ -86,7 +86,9 @@ export class Worker {
     this.info = {
       id: this.id,
       computerId: this.computerId,
-      version: process.version,
+      version: typeof (globalThis as { __WAZIR_VERSION__?: string }).__WAZIR_VERSION__ === 'string'
+        ? (globalThis as { __WAZIR_VERSION__?: string }).__WAZIR_VERSION__!
+        : '0.7.2',
       status: 'offline',
       runtimes: [],
       models: [],

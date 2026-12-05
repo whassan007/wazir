@@ -40,3 +40,6 @@ export * from './sdk/index.js';
 export * from './orchestration/groundedOrchestrator.js';
 export * from './v3/index.js';
 export * from './controlCenter/index.js';
+export * from './services/typecheckPreflightAndRepair.js';
+export * from './services/testFailureDiagnosticsService.js';
+export * from './services/gateContextPackager.js';

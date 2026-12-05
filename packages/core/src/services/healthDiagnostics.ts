@@ -171,6 +171,13 @@ export function buildHealthReport(input: HealthSnapshotInput): HealthReport {
       ready,
       lifecycleState: state,
       contextLimit: i.contextTokens ?? (model ? model.configuredContext ?? model.contextMax : undefined),
+      contextProfile: {
+        advertisedCapacityTokens: model?.contextMax,
+        configuredRuntimeCapacityTokens: model?.configuredContext,
+        allocatedContextTokens: i.contextTokens ?? (model ? model.configuredContext ?? model.contextMax : undefined),
+        empiricallyValidatedContextTokens: undefined,
+        schedulerEligibleContextTokens: i.contextTokens ?? (model ? model.configuredContext ?? model.contextMax : undefined),
+      },
       currentReservations: reservationsByInstance.get(i.id) ?? { count: 0, memoryBytes: 0 },
       memoryEstimateBytes: memEstimate,
       lastSuccessfulInference: lastOutcome(successes)?.at,
@@ -473,4 +480,74 @@ export class HealthEvidenceLog {
       readinessProbeFailures: Object.fromEntries(this.probeFailures),
     };
   }
+}
+
+export interface ContextEligibilityResult {
+  eligible: boolean;
+  requiredTokens: number;
+  eligibleTokens: number | null;
+  reason?: string;
+}
+
+/**
+ * Preflight guard ensuring a deployment's scheduler-eligible / allocated context
+ * can accommodate the requested token budget (e.g. blocking 16K work on 4096-allocated deployments).
+ */
+export function validateContextEligibility(
+  requiredTokens: number,
+  model: Pick<ModelHealthProjection, 'modelId' | 'contextLimit' | 'contextProfile'>
+): ContextEligibilityResult {
+  const eligibleTokens =
+    model.contextProfile?.schedulerEligibleContextTokens ??
+    model.contextProfile?.allocatedContextTokens ??
+    model.contextLimit ??
+    null;
+
+  if (eligibleTokens === null) {
+    return {
+      eligible: false,
+      requiredTokens,
+      eligibleTokens: null,
+      reason: `Model ${model.modelId} has no known allocated or eligible context capacity`,
+    };
+  }
+
+  if (requiredTokens > eligibleTokens) {
+    return {
+      eligible: false,
+      requiredTokens,
+      eligibleTokens,
+      reason: `Required ${requiredTokens} tokens exceeds ${model.modelId} eligible context (${eligibleTokens} tokens)`,
+    };
+  }
+
+  return {
+    eligible: true,
+    requiredTokens,
+    eligibleTokens,
+  };
+}
+
+/**
+ * Emits a RESOURCE diagnostic when true memory pressure is HIGH or CRITICAL.
+ */
+export function evaluateMemoryPressureDiagnostic(
+  pressure: { level: string; availableMemoryBytes?: number; reservedMemoryBytes?: number; observedAt?: string },
+  subject: { kind: 'runtime' | 'model' | 'worker'; id: string }
+): HealthDiagnostic | null {
+  if (pressure.level !== 'HIGH' && pressure.level !== 'CRITICAL') {
+    return null;
+  }
+  return {
+    code: 'INSUFFICIENT_MEMORY',
+    domain: 'RESOURCE',
+    severity: pressure.level === 'CRITICAL' ? 'error' : 'warning',
+    subject,
+    reason: `memory pressure is ${pressure.level}`,
+    evidence: [
+      { label: 'memory pressure level', value: pressure.level, source: 'ResourceSnapshot', observedAt: pressure.observedAt },
+      { label: 'available memory bytes', value: pressure.availableMemoryBytes ?? null, source: 'ResourceSnapshot' },
+      { label: 'reserved memory bytes', value: pressure.reservedMemoryBytes ?? 0, source: 'ResourceSnapshot' },
+    ],
+  };
 }

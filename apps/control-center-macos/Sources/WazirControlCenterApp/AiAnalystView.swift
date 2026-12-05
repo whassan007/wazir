@@ -144,6 +144,51 @@ struct AiAnalystView: View {
                             .cornerRadius(8)
                         }
 
+                        if let plan = ans.proposedRemediationPlan {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Label("Proposed Remediation Plan: \(plan.title)", systemImage: "bolt.shield.fill")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(StudioTheme.accentCyan)
+                                    Spacer()
+                                    Text(plan.state.uppercased())
+                                        .font(.caption2.monospaced().bold())
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(StudioTheme.accentCyan.opacity(0.18))
+                                        .cornerRadius(4)
+                                }
+                                Text(plan.humanExplanation)
+                                    .font(.caption)
+                                    .foregroundStyle(StudioTheme.textSecondary)
+                                HStack(spacing: 8) {
+                                    Button("Inspect") {
+                                        store.activeRemediationPlan = plan
+                                        store.selectedNavigationItem = .optimization
+                                    }
+                                    .buttonStyle(.bordered)
+                                    Button("Preflight") {
+                                        Task { await store.runRemediationStep("preflight", remediationId: plan.remediationId) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    Button("Approve") {
+                                        Task { await store.runRemediationStep("approve", remediationId: plan.remediationId) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    Button("Execute") {
+                                        Task { await store.runRemediationStep("execute", remediationId: plan.remediationId) }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                }
+                                .controlSize(.small)
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(StudioTheme.accentCyan.opacity(0.08))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(StudioTheme.accentCyan.opacity(0.35), lineWidth: 1))
+                            .cornerRadius(8)
+                        }
+
                         ForEach(ans.claims) { c in
                             Label("\(c.text) (\(c.evidenceCount) records)", systemImage: "checkmark.circle.fill")
                                 .font(.caption)

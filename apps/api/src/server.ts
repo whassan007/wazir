@@ -1059,6 +1059,9 @@ export function createApp(state: ApiState) {
       status: 'ok',
       name: 'wazir-api',
       version: wazirVersion(),
+      apiSchemaVersion: '1.1.0',
+      protocolVersion: '2',
+      dbSchemaVersion: 'sqlite-v7-remediation-1',
       auth: {
         operatorToken: auth.operatorTokenRequired,
         viewerToken: auth.viewerTokenRequired,

@@ -66,6 +66,19 @@ html, body {
   grid-area: rail;
   background: var(--bg-panel);
   border-right: 1px solid var(--bg-elevated);
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+.command-bar {
+  grid-area: topbar;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--bg-elevated);
 }
 
 .rail-item {
@@ -82,6 +95,8 @@ html, body {
 
 .rail-item.active {
   background: var(--accent-cyan);
+  color: #051923;
+  font-weight: 600;
 }
 
 .main-workspace {
@@ -160,13 +175,16 @@ html, body {
 .btn {
   padding: 8px 16px;
   background: var(--bg-elevated);
-  border: none;
+  color: var(--text-primary);
+  border: 1px solid rgba(148, 163, 184, 0.2);
   border-radius: 6px;
   cursor: pointer;
 }
 
 .btn-primary {
   background: var(--accent-cyan);
+  color: #051923;
+  font-weight: 600;
 }
 
 .badge-ok {
@@ -314,4 +332,37 @@ html, body {
   padding: 10px;
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 12px;
+}
+
+.cc-auth-bar {
+  position: fixed;
+  top: 12px;
+  right: 16px;
+  z-index: 1100;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--accent-orange);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.cc-cmdk-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.cc-cmdk-item {
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.cc-cmdk-item:hover {
+  background: var(--bg-elevated);
 }

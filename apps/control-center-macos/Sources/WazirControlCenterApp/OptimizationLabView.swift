@@ -1,370 +1,505 @@
-import AppKit
-import Charts
 import SwiftUI
+import Charts
 import WazirControlCenterCore
 
 struct OptimizationLabView: View {
     @Bindable var store: ControlCenterStore
-    @State private var diagFilter: String = "all" // all | critical | hotspots
-    @State private var copiedFixId: String?
+    @State private var severityFilter: String = "all"
+    @State private var priorityGoal: String = "reliability"
+    @State private var searchText: String = ""
+    @State private var copyFeedback: String?
 
-    private let goals = [
-        ("balanced", "Balanced"),
-        ("speed", "Speed"),
-        ("token_efficiency", "Token Efficiency"),
-        ("cost", "Cost"),
-        ("quality", "Quality"),
-        ("infrastructure", "Infrastructure"),
-        ("reliability", "Reliability")
-    ]
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("GOAL-BASED OPTIMIZATION LAB")
-                            .font(.headline)
-                            .foregroundStyle(StudioTheme.textPrimary)
-                        Text("Root-cause failure diagnosis, empirical candidate comparison, and mandatory verification gates")
-                            .font(.caption)
-                            .foregroundStyle(StudioTheme.textSecondary)
-                    }
-                    Spacer()
-                    Picker("Goal", selection: $store.selectedOptimizationGoal) {
-                        ForEach(goals, id: \.0) { g in
-                            Text(g.1).tag(g.0)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .frame(width: 170)
-                    .onChange(of: store.selectedOptimizationGoal) { _, newGoal in
-                        Task { await store.analyzeOptimizationGoal(newGoal) }
-                    }
-                }
-
-                if let opt = store.goalOptimization {
-                    HStack(spacing: 8) {
-                        Text("Mandatory Gates:").font(.caption.bold()).foregroundStyle(StudioTheme.textSecondary)
-                        ForEach(opt.mandatoryGates, id: \.self) { gate in
-                            Label(gate, systemImage: "checkmark.shield.fill")
-                                .font(.caption2)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(StudioTheme.statusHealthy.opacity(0.15))
-                                .foregroundStyle(StudioTheme.statusHealthy)
-                                .cornerRadius(4)
-                        }
-                    }
-
-                    if let diag = opt.failureDiagnostics, diag.totalFailed > 0 {
-                        failureDiagnosticsSection(diag)
-                    }
-
-                    if !opt.paretoPoints.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Machine Latency vs Success Rate (Pareto View)")
-                                .font(.subheadline.bold())
-                                .foregroundStyle(StudioTheme.textPrimary)
-                            Chart(opt.paretoPoints) { pt in
-                                PointMark(
-                                    x: .value("Latency (ms)", pt.avgLatencyMs),
-                                    y: .value("Success %", pt.successRate * 100)
-                                )
-                                .foregroundStyle(StudioTheme.accentCyan)
-                                .annotation(position: .top) {
-                                    Text(pt.label).font(.caption2).foregroundStyle(StudioTheme.textSecondary)
-                                }
-                            }
-                            .frame(height: 170)
-                        }
-                        .studioCard()
-                    }
-
-                    Text("Optimization Candidates (\(opt.candidates.count))")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(StudioTheme.accentCyan)
-
-                    ForEach(opt.candidates) { c in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(c.title).font(.subheadline.bold()).foregroundStyle(StudioTheme.textPrimary)
-                                Spacer()
-                                Text(c.evidenceStatus == "measured" ? "Measured (\(c.sampleSize) samples)" : "Experiment Recommended (\(c.sampleSize) samples)")
-                                    .font(.caption2.bold())
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background((c.evidenceStatus == "measured" ? StudioTheme.statusHealthy : StudioTheme.statusWarning).opacity(0.2))
-                                    .foregroundStyle(c.evidenceStatus == "measured" ? StudioTheme.statusHealthy : StudioTheme.statusWarning)
-                                    .cornerRadius(4)
-                            }
-                            Text("Current: \(c.baselineMetric)").font(.caption2.monospaced()).foregroundStyle(StudioTheme.textSecondary)
-                            Text("Candidate: \(c.candidateAction)").font(.caption2.monospaced()).foregroundStyle(StudioTheme.accentCyan)
-                            HStack(spacing: 8) {
-                                Button("Inspect Evidence") { store.inspect(title: c.title, value: c) }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                Button("Approve") { Task { await store.applyOptimizationAction(id: c.id, action: "approved") } }
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.small)
-                                Button("Reject") { Task { await store.applyOptimizationAction(id: c.id, action: "rejected") } }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                Spacer()
-                                Text("State: \(c.lifecycleState)").font(.caption2).foregroundStyle(StudioTheme.textSecondary)
-                            }
-                        }
-                        .studioCard()
-                    }
-                } else {
-                    ProgressView("Analyzing Optimization Goals...")
-                        .frame(maxWidth: .infinity, minHeight: 200)
-                }
-            }
-            .padding()
-        }
-        .background(StudioTheme.canvasBg)
+    private var criticalIncidents: [RemediationIncidentDTO] {
+        CriticalIssuesExporter.filterCritical(store.remediationIncidents)
     }
 
-    @ViewBuilder
-    private func failureDiagnosticsSection(_ diag: FailureDiagnosticsDTO) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("HIGH FAILURE RATE ROOT-CAUSE DIAGNOSIS & FIX PLAYBOOK")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(StudioTheme.statusWarning)
-                Spacer()
-                Picker("Filter", selection: $diagFilter) {
-                    Text("All Issues").tag("all")
-                    Text("Critical Only").tag("critical")
-                    Text("Model Hotspots").tag("hotspots")
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 280)
-            }
+    private var hasIssuesOrRecommendations: Bool {
+        !store.remediationIncidents.isEmpty
+            || !(store.goalOptimization?.failureDiagnostics?.rootCauses.isEmpty ?? true)
+            || !(store.goalOptimization?.failureDiagnostics?.hotspots.isEmpty ?? true)
+            || !(store.goalOptimization?.candidates.isEmpty ?? true)
+            || !store.recommendations.isEmpty
+            || store.activeRemediationPlan != nil
+    }
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 185), spacing: 10)], spacing: 10) {
-                diagKpi("Overall Failure Rate", "\(Int((diag.overallFailureRate * 100).rounded()))%", "\(diag.totalFailed)/\(diag.totalRuns) runs", StudioTheme.statusCritical)
-                diagKpi("Wasted Tokens", formatTokens(diag.totalWastedTokens), "\(Int((diag.wastedTokenShare * 100).rounded()))% of all tokens", StudioTheme.statusWarning)
-                if let top = diag.rootCauses.first {
-                    diagKpi("#1 Root Cause", "\(top.failureCount) failures", top.title, StudioTheme.accentPrimary)
-                }
-                if let hs = diag.hotspots.first {
-                    diagKpi("#1 Failing Hotspot", "\(Int((hs.failureRate * 100).rounded()))% fail", "\(hs.shortModel) · \(hs.taskType)", StudioTheme.accentViolet)
-                }
-            }
+    private var totalExportItemCount: Int {
+        store.remediationIncidents.count
+            + (store.goalOptimization?.failureDiagnostics?.rootCauses.count ?? 0)
+            + (store.goalOptimization?.failureDiagnostics?.hotspots.count ?? 0)
+            + (store.goalOptimization?.candidates.count ?? 0)
+            + store.recommendations.count
+    }
 
-            if !diag.rootCauses.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Failure Volume by Root Cause")
+    private func copyCriticalIssues(format: CriticalIssuesExportFormat) {
+        let payload = CriticalIssuesExporter.format(incidents: criticalIncidents, format: format)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(payload, forType: .string)
+        let msg = "Copied \(criticalIncidents.count) critical issues (\(format.displayName))"
+        copyFeedback = msg
+        store.remediationTerminalLog += "\n[clipboard] \(msg)"
+    }
+
+    private func copyAllIssuesAndRecommendations() {
+        let payload = CriticalIssuesExporter.formatAllIssuesAndRecommendationsText(
+            incidents: store.remediationIncidents,
+            goalOptimization: store.goalOptimization,
+            recommendations: store.recommendations,
+            activePlan: store.activeRemediationPlan
+        )
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(payload, forType: .string)
+        let msg = "Copied all issues & recommendations (\(totalExportItemCount))"
+        copyFeedback = msg
+        store.remediationTerminalLog += "\n[clipboard] \(msg)"
+    }
+
+    private var filteredIncidents: [RemediationIncidentDTO] {
+        store.remediationIncidents.filter { inc in
+            let matchesSeverity = severityFilter == "all" || inc.severity.lowercased() == severityFilter
+            let matchesSearch = searchText.isEmpty
+                || inc.title.localizedCaseInsensitiveContains(searchText)
+                || inc.category.localizedCaseInsensitiveContains(searchText)
+                || inc.targetModelId.localizedCaseInsensitiveContains(searchText)
+            return matchesSeverity && matchesSearch
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            // Zone 1: Top KPIs + Compatibility pill + Goal/Priority picker
+            topBar
+
+            // Zones 2, 3, 4: Left Pareto+Incidents | Center Pipeline | Right Action Inspector
+            HSplitView {
+                leftIncidentPane
+                    .frame(minWidth: 280, idealWidth: 320, maxWidth: 400)
+
+                centerPipelineCanvas
+                    .frame(minWidth: 280, idealWidth: 340)
+
+                rightActionInspector
+                    .frame(minWidth: 340, idealWidth: 420)
+            }
+            .frame(maxHeight: .infinity)
+
+            // Zone 5: Bottom Live Execution Terminal with Cancel
+            bottomTerminalPane
+        }
+        .padding(16)
+        .background(StudioTheme.canvasBg)
+        .task {
+            await store.loadRemediationCommandCenter()
+            await store.analyzeOptimizationGoal(priorityGoal)
+        }
+        .onChange(of: priorityGoal) { _, newGoal in
+            Task { await store.analyzeOptimizationGoal(newGoal) }
+        }
+    }
+
+    // MARK: - Zone 1: Top Bar
+
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            kpiCard(title: "Incidents", value: "\(store.remediationIncidents.count)", color: StudioTheme.statusWarning)
+            kpiCard(title: "Active Plans", value: "\(store.remediationPipeline?.totalPlans ?? 0)", color: StudioTheme.accentCyan)
+            let verifiedCount = store.remediationPipeline?.counts["verified"] ?? 0
+            kpiCard(title: "Verified", value: "\(verifiedCount)", color: StudioTheme.statusHealthy)
+
+            if let compat = store.compatibilityReport {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(compat.compatible ? StudioTheme.statusHealthy : StudioTheme.statusWarning)
+                        .frame(width: 8, height: 8)
+                    Text(compat.compatible ? "Schema \(compat.apiSchemaVersion)" : "Schema Mismatch")
                         .font(.caption.bold())
                         .foregroundStyle(StudioTheme.textPrimary)
-                    Chart(diag.rootCauses.prefix(8)) { rc in
-                        BarMark(
-                            x: .value("Failures", rc.failureCount),
-                            y: .value("Cause", rc.title)
-                        )
-                        .foregroundStyle(severityColor(rc.severity))
-                        .annotation(position: .trailing) {
-                            Text("\(rc.failureCount) (\(formatTokens(rc.wastedTokens)) tok)")
-                                .font(.caption2.monospacedDigit())
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(StudioTheme.elevatedBg)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(StudioTheme.borderSubtle, lineWidth: 1))
+                .cornerRadius(8)
+            }
+
+            Spacer()
+
+            Picker("Goal", selection: $priorityGoal) {
+                Text("Reliability").tag("reliability")
+                Text("Cost").tag("cost")
+                Text("Latency").tag("latency")
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 240)
+
+            Button {
+                copyAllIssuesAndRecommendations()
+            } label: {
+                Label("Copy All Issues & Recommendations", systemImage: "doc.on.clipboard")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!hasIssuesOrRecommendations)
+            .help("Copy the text of all issues, root causes, hotspots, and recommendations in one shot")
+
+            Menu {
+                Button {
+                    copyCriticalIssues(format: .text)
+                } label: {
+                    Label("Copy as Text", systemImage: "doc.plaintext")
+                }
+                Button {
+                    copyCriticalIssues(format: .csv)
+                } label: {
+                    Label("Copy as CSV", systemImage: "tablecells")
+                }
+                Button {
+                    copyCriticalIssues(format: .json)
+                } label: {
+                    Label("Copy as JSON", systemImage: "curlybraces")
+                }
+            } label: {
+                Label("Copy Critical Issues (\(criticalIncidents.count))", systemImage: "doc.on.doc")
+            }
+            .menuStyle(.borderedButton)
+            .disabled(criticalIncidents.isEmpty)
+            .help(criticalIncidents.isEmpty ? "No critical issues to copy" : "Copy all critical issues as Text, CSV, or JSON")
+
+            if let feedback = copyFeedback {
+                Text(feedback)
+                    .font(.caption2.bold())
+                    .foregroundStyle(StudioTheme.statusHealthy)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(StudioTheme.statusHealthy.opacity(0.15))
+                    .cornerRadius(6)
+            }
+
+            Button {
+                Task {
+                    await store.loadRemediationCommandCenter()
+                    await store.analyzeOptimizationGoal(priorityGoal)
+                }
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
+    private func kpiCard(title: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(StudioTheme.textSecondary)
+            Text(value)
+                .font(.title3.bold().monospacedDigit())
+                .foregroundStyle(color)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(StudioTheme.elevatedBg)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(StudioTheme.borderSubtle, lineWidth: 1))
+        .cornerRadius(8)
+    }
+
+    // MARK: - Zone 2: Left Pareto + Filters + Incident List
+
+    private var leftIncidentPane: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Failure Pareto & Incidents")
+                .font(.headline)
+                .foregroundStyle(StudioTheme.textPrimary)
+
+            if !filteredIncidents.isEmpty {
+                Chart(filteredIncidents.prefix(6)) { inc in
+                    BarMark(
+                        x: .value("Failures", inc.failureCount),
+                        y: .value("Incident", String(inc.title.prefix(24)))
+                    )
+                    .foregroundStyle(inc.severity.lowercased() == "critical" ? StudioTheme.statusCritical : StudioTheme.statusWarning)
+                }
+                .frame(height: 140)
+            }
+
+            HStack(spacing: 8) {
+                TextField("Filter incidents...", text: $searchText)
+                    .textFieldStyle(.roundedBorder)
+                Picker("Severity", selection: $severityFilter) {
+                    Text("All").tag("all")
+                    Text("Critical").tag("critical")
+                    Text("High").tag("high")
+                    Text("Medium").tag("medium")
+                }
+                .frame(width: 100)
+            }
+
+            List(filteredIncidents) { inc in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(inc.title)
+                            .font(.subheadline.bold())
+                            .lineLimit(1)
+                        Spacer()
+                        Text("\(inc.failureCount)")
+                            .font(.caption.monospacedDigit().bold())
+                            .foregroundStyle(StudioTheme.statusWarning)
+                    }
+                    HStack(spacing: 6) {
+                        Text(inc.category)
+                        Text("•")
+                        Text(inc.targetModelId)
+                        Spacer()
+                        Text(inc.remediationState)
+                            .foregroundStyle(StudioTheme.accentCyan)
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(StudioTheme.textSecondary)
+
+                    HStack(spacing: 6) {
+                        Button("Evidence") {
+                            Task { await store.inspectIncidentEvidence(inc) }
+                        }
+                        Button("Diagnose") {
+                            Task { await store.diagnoseIncident(inc) }
+                        }
+                        Button("Plan") {
+                            Task { await store.prepareRemediationPlan(for: inc) }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    store.selectedRemediationIncident = inc
+                }
+            }
+            .listStyle(.inset)
+        }
+        .padding(12)
+        .background(StudioTheme.elevatedBg)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(StudioTheme.borderSubtle, lineWidth: 1))
+        .cornerRadius(10)
+    }
+
+    // MARK: - Zone 3: Center Proportional Remediation Pipeline Canvas
+
+    private var centerPipelineCanvas: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Remediation Pipeline")
+                .font(.headline)
+                .foregroundStyle(StudioTheme.textPrimary)
+
+            let counts = store.remediationPipeline?.counts ?? [:]
+            let stages = ["diagnosed", "preflighted", "approved", "executing", "verified", "rolled_back"]
+            let total = max(1, stages.reduce(0) { $0 + (counts[$1] ?? 0) })
+
+            ForEach(stages, id: \.self) { stage in
+                let count = counts[stage] ?? 0
+                let ratio = Double(count) / Double(total)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(stage.replacingOccurrences(of: "_", with: " ").capitalized)
+                            .font(.caption.bold())
+                        Spacer()
+                        Text("\(count)")
+                            .font(.caption.monospacedDigit())
+                    }
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(StudioTheme.borderSubtle.opacity(0.4))
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(stage == "verified" ? StudioTheme.statusHealthy : StudioTheme.accentCyan)
+                                .frame(width: max(4, geo.size.width * ratio))
+                        }
+                    }
+                    .frame(height: 10)
+                }
+            }
+
+            if let plan = store.activeRemediationPlan, let transitions = plan.transitions, !transitions.isEmpty {
+                Divider()
+                Text("State Transitions")
+                    .font(.caption.bold())
+                    .foregroundStyle(StudioTheme.textSecondary)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(transitions) { t in
+                            Text("\(t.fromState) → \(t.toState) (\(t.timestamp))")
+                                .font(.caption2.monospaced())
                                 .foregroundStyle(StudioTheme.textSecondary)
                         }
                     }
-                    .frame(height: CGFloat(min(8, diag.rootCauses.count) * 28 + 26))
                 }
-                .studioCard()
-
-                let shownCauses = diagFilter == "critical"
-                    ? diag.rootCauses.filter { $0.severity == "critical" }
-                    : diag.rootCauses
-                if diagFilter != "hotspots" {
-                    ForEach(shownCauses.prefix(6)) { rc in
-                        rootCauseCard(rc)
-                    }
-                }
+                .frame(maxHeight: 140)
             }
 
-            if !diag.hotspots.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("High-Failure Model × Task Hotspots")
-                        .font(.caption.bold())
-                        .foregroundStyle(StudioTheme.accentCyan)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 10)], spacing: 10) {
-                        ForEach(diag.hotspots.prefix(6)) { hs in
-                            hotspotCard(hs)
-                        }
-                    }
-                }
-            }
+            Spacer()
         }
+        .padding(12)
+        .background(StudioTheme.elevatedBg)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(StudioTheme.borderSubtle, lineWidth: 1))
+        .cornerRadius(10)
     }
 
-    private func diagKpi(_ title: String, _ value: String, _ sub: String, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.caption2).foregroundStyle(StudioTheme.textSecondary)
-            Text(value).font(.title3.bold().monospacedDigit()).foregroundStyle(color).lineLimit(1)
-            Text(sub).font(.caption2).foregroundStyle(StudioTheme.textSecondary).lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .studioCard()
-    }
+    // MARK: - Zone 4: Right Action Inspector
 
-    private func rootCauseCard(_ rc: FailureRootCauseDTO) -> some View {
-        let sevColor = severityColor(rc.severity)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(rc.severity.uppercased())
-                    .font(.caption2.bold())
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(sevColor.opacity(0.2))
-                    .foregroundStyle(sevColor)
-                    .cornerRadius(4)
-                Text(rc.title)
-                    .font(.subheadline.bold())
+    private var rightActionInspector: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Action Inspector")
+                    .font(.headline)
                     .foregroundStyle(StudioTheme.textPrimary)
-                Spacer()
-                Text("\(rc.failureCount) failures (\(Int((rc.shareOfFailures * 100).rounded()))%) · \(formatTokens(rc.wastedTokens)) wasted")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(StudioTheme.statusWarning)
-            }
 
-            Text(rc.whyItHappens)
-                .font(.caption)
-                .foregroundStyle(StudioTheme.textSecondary)
-
-            if let sample = rc.sampleErrors.first {
-                Text(sample)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(StudioTheme.statusCritical)
-                    .lineLimit(2)
-                    .padding(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(StudioTheme.panelBg)
-                    .cornerRadius(5)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Label("HOW TO FIX — STEP-BY-STEP GUIDE", systemImage: "wrench.and.screwdriver.fill")
-                        .font(.caption.bold())
-                        .foregroundStyle(StudioTheme.statusHealthy)
-                    Spacer()
-                    Text(rc.expectedImpact)
-                        .font(.caption2.bold())
-                        .foregroundStyle(StudioTheme.statusHealthy)
-                }
-                ForEach(Array(rc.recommendedFixes.enumerated()), id: \.offset) { idx, fix in
-                    Text("\(idx + 1). \(fix)")
-                        .font(.caption)
-                        .foregroundStyle(StudioTheme.textPrimary)
-                }
-                if let snippet = rc.fixSnippet, !snippet.isEmpty {
-                    HStack(spacing: 8) {
-                        Text(snippet)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(StudioTheme.accentCyan)
-                            .lineLimit(2)
+                if let plan = store.activeRemediationPlan {
+                    HStack {
+                        Text(plan.title)
+                            .font(.subheadline.bold())
                         Spacer()
-                        Button(copiedFixId == rc.id ? "Copied" : "Copy Fix") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(snippet, forType: .string)
-                            copiedFixId = rc.id
-                            Task {
-                                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                                if copiedFixId == rc.id { copiedFixId = nil }
+                        Text(plan.state.uppercased())
+                            .font(.caption2.monospaced().bold())
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(StudioTheme.accentCyan.opacity(0.2))
+                            .cornerRadius(4)
+                    }
+
+                    inspectorSection(title: "Human Explanation", content: plan.humanExplanation)
+
+                    if let op = plan.executableOperations.first {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Executable Command")
+                                .font(.caption.bold())
+                                .foregroundStyle(StudioTheme.textSecondary)
+                            let cmd = op.commandPreviewPosix ?? ([op.executable].compactMap { $0 } + (op.arguments ?? [])).joined(separator: " ")
+                            Text(cmd)
+                                .font(.caption.monospaced())
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.black.opacity(0.25))
+                                .cornerRadius(6)
+                            if let safeCopy = RemediationClipboardFormatter.validatedCopyText(for: cmd) {
+                                Button("Copy Safe Command") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(safeCopy, forType: .string)
+                                    copyFeedback = "Copied"
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            } else {
+                                Text("Command blocked from clipboard copy by safety validator.")
+                                    .font(.caption2)
+                                    .foregroundStyle(StudioTheme.statusWarning)
                             }
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
-                    .padding(8)
-                    .background(StudioTheme.canvasBg.opacity(0.6))
-                    .cornerRadius(6)
-                }
-            }
-            .padding(10)
-            .background(StudioTheme.statusHealthy.opacity(0.08))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(StudioTheme.statusHealthy.opacity(0.35), lineWidth: 1))
-            .cornerRadius(8)
 
-            HStack {
-                Text("Affected: \(rc.topTasks.joined(separator: ", ")) · \(rc.topMachines.joined(separator: ", "))")
-                    .font(.caption2)
-                    .foregroundStyle(StudioTheme.textSecondary)
-                    .lineLimit(1)
-                Spacer()
-                Button("Ask AI How to Fix") {
-                    store.openAnalystWithContext(
-                        rc.title,
-                        prompt: "Give me an exact step-by-step fix for '\(rc.title)' affecting \(rc.topModels.joined(separator: ", "))",
-                        mode: "failure"
-                    )
+                    if let patch = plan.configPatch, !patch.isEmpty {
+                        inspectorSection(title: "Config Patch", content: patch, monospaced: true)
+                    }
+                    if let task = plan.codingTask, !task.isEmpty {
+                        inspectorSection(title: "Coding Task", content: task)
+                    }
+                    if let verif = plan.verificationPlan, !verif.isEmpty {
+                        inspectorSection(title: "Verification Plan", content: verif)
+                    }
+                    if let rollback = plan.rollbackPlan, !rollback.isEmpty {
+                        inspectorSection(title: "Rollback Plan", content: rollback)
+                    }
+
+                    if let comp = store.remediationComparison ?? plan.comparison {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Before → Candidate → Verified")
+                                .font(.caption.bold())
+                                .foregroundStyle(StudioTheme.textSecondary)
+                            HStack(spacing: 12) {
+                                Text("Before: \(comp.beforeFailureRate.map { String(format: "%.1f%%", $0 * 100) } ?? "-")")
+                                Text("Candidate: \(comp.candidateFailureRate.map { String(format: "%.1f%%", $0 * 100) } ?? "-")")
+                                Text("Verified: \(comp.verifiedFailureRate.map { String(format: "%.1f%%", $0 * 100) } ?? "-")")
+                            }
+                            .font(.caption.monospaced())
+                            if let summary = comp.summary {
+                                Text(summary).font(.caption2).foregroundStyle(StudioTheme.textSecondary)
+                            }
+                        }
+                        .padding(8)
+                        .background(StudioTheme.accentCyan.opacity(0.08))
+                        .cornerRadius(6)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button("Preflight") { Task { await store.runRemediationStep("preflight", remediationId: plan.remediationId) } }
+                        Button("Approve") { Task { await store.runRemediationStep("approve", remediationId: plan.remediationId) } }
+                        Button("Execute") { Task { await store.runRemediationStep("execute", remediationId: plan.remediationId) } }
+                            .buttonStyle(.borderedProminent)
+                        Button("Verify") { Task { await store.runRemediationStep("verify", remediationId: plan.remediationId) } }
+                        Button("Compare") { Task { await store.compareRemediationPlan(remediationId: plan.remediationId) } }
+                        Button("Reject") { Task { await store.rejectRemediationPlan(remediationId: plan.remediationId) } }
+                        Button("Rollback") { Task { await store.runRemediationStep("rollback", remediationId: plan.remediationId) } }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                } else {
+                    Text("Select an incident and click Diagnose or Plan to inspect remediation details.")
+                        .font(.caption)
+                        .foregroundStyle(StudioTheme.textSecondary)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                Button("Inspect Evidence") {
-                    store.inspect(title: rc.title, value: rc)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
+            .padding(12)
         }
-        .studioCard()
+        .background(StudioTheme.elevatedBg)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(StudioTheme.borderSubtle, lineWidth: 1))
+        .cornerRadius(10)
     }
 
-    private func hotspotCard(_ hs: FailureHotspotDTO) -> some View {
+    private func inspectorSection(title: String, content: String, monospaced: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption.bold())
+                .foregroundStyle(StudioTheme.textSecondary)
+            Text(content)
+                .font(monospaced ? .caption.monospaced() : .caption)
+                .foregroundStyle(StudioTheme.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: - Zone 5: Bottom Live Execution Terminal
+
+    private var bottomTerminalPane: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("\(hs.shortModel) · \(hs.taskType)")
+                Label("Live Execution Terminal", systemImage: "terminal.fill")
                     .font(.caption.bold())
-                    .foregroundStyle(StudioTheme.textPrimary)
-                    .lineLimit(1)
                 Spacer()
-                Text("\(Int((hs.failureRate * 100).rounded()))% fail (\(hs.failed)/\(hs.attempts))")
-                    .font(.caption2.bold().monospacedDigit())
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(StudioTheme.statusCritical.opacity(0.2))
-                    .foregroundStyle(StudioTheme.statusCritical)
-                    .cornerRadius(4)
-            }
-            Text("Cause: \(hs.dominantCause) · \(formatTokens(hs.wastedTokens)) wasted")
-                .font(.caption2)
-                .foregroundStyle(StudioTheme.textSecondary)
-            if let alt = hs.betterAlternative {
-                Text("Better alternative: \(alt)")
-                    .font(.caption2.bold())
-                    .foregroundStyle(StudioTheme.statusHealthy)
-            }
-            Text("Fix: \(hs.suggestedAction)")
-                .font(.caption2)
-                .foregroundStyle(StudioTheme.accentCyan)
-                .lineLimit(2)
-            HStack {
-                Spacer()
-                Button("Inspect") {
-                    store.inspect(title: "\(hs.shortModel) · \(hs.taskType)", value: hs)
+                if let plan = store.activeRemediationPlan {
+                    Button("Cancel Execution") {
+                        Task { await store.cancelRemediationPlan(remediationId: plan.remediationId) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                Button("Clear") {
+                    store.remediationTerminalLog = "[terminal] Ready."
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.mini)
             }
+            ScrollView {
+                Text(store.remediationTerminalLog)
+                    .font(.caption.monospaced())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .frame(height: 110)
+            .padding(8)
+            .background(Color.black.opacity(0.35))
+            .cornerRadius(6)
         }
-        .studioCard()
-    }
-
-    private func severityColor(_ sev: String) -> Color {
-        switch sev {
-        case "critical": return StudioTheme.statusCritical
-        case "high": return StudioTheme.statusWarning
-        default: return StudioTheme.accentCyan
-        }
-    }
-
-    private func formatTokens(_ n: Int) -> String {
-        if n >= 1_000_000 { return String(format: "%.2fM", Double(n) / 1_000_000.0) }
-        if n >= 1_000 { return String(format: "%.1fK", Double(n) / 1_000.0) }
-        return "\(n)"
+        .padding(10)
+        .background(StudioTheme.elevatedBg)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(StudioTheme.borderSubtle, lineWidth: 1))
+        .cornerRadius(10)
     }
 }

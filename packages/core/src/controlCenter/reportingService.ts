@@ -158,25 +158,48 @@ export class ReportingService {
     runCount: number,
     findingCount: number
   ): Buffer {
-    // Minimal PDF 1.4 structure
-    const content = `Title: ${title}\nGenerated: ${timestamp}\nMachines: ${machineCount}\nEndpoints: ${endpointCount}\nRuns: ${runCount}\nFindings: ${findingCount}`;
-    const contentObj = `<< /Length ${content.length} >>\nstream\n${content}\nendstream`;
-    
-    const pdf = [
-      '%PDF-1.4\n',
+    const escapePdfText = (s: string): string =>
+      s.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+    const safeTitle = escapePdfText(title);
+    const safeTs = escapePdfText(timestamp);
+    const lines = [
+      `Title: ${safeTitle}`,
+      `Generated: ${safeTs}`,
+      `Machines: ${machineCount}`,
+      `Endpoints: ${endpointCount}`,
+      `Runs: ${runCount}`,
+      `Findings: ${findingCount}`,
+    ];
+    const streamBody = [
+      'BT',
+      '/F1 12 Tf',
+      '72 740 Td',
+      ...lines.map((line, i) => (i === 0 ? `(${line}) Tj` : `0 -18 Td (${line}) Tj`)),
+      'ET',
+    ].join('\n');
+    const streamBytes = Buffer.byteLength(streamBody, 'utf8');
+
+    const objs = [
       '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
-      `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`,
-      `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>\nendobj\n`,
-      `4 0 obj\n${contentObj}\nendobj\n`,
-      'xref\n0 5\n0000000000 65535 f \n',
-      '0000000009 00000 n \n',
-      '0000000058 00000 n \n',
-      '0000000115 00000 n \n',
-      '0000000224 00000 n \n',
-      'trailer\n<< /Size 5 /Root 1 0 R >>\n',
-      'startxref\n332\n%%EOF',
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 4 0 R >>\nendobj\n',
+      `4 0 obj\n<< /Length ${streamBytes} >>\nstream\n${streamBody}\nendstream\nendobj\n`,
+    ];
+
+    let body = '%PDF-1.4\n';
+    const offsets: number[] = [];
+    for (const obj of objs) {
+      offsets.push(Buffer.byteLength(body, 'utf8'));
+      body += obj;
+    }
+
+    const xrefOffset = Buffer.byteLength(body, 'utf8');
+    const xrefEntries = [
+      '0000000000 65535 f \n',
+      ...offsets.map((off) => `${String(off).padStart(10, '0')} 00000 n \n`),
     ].join('');
 
+    const pdf = `${body}xref\n0 ${objs.length + 1}\n${xrefEntries}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
     return Buffer.from(pdf, 'utf8');
   }
 

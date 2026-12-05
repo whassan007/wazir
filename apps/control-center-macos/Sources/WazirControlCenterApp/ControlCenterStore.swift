@@ -17,6 +17,8 @@ final class ControlCenterStore {
         case studio
         case optimization
         case analyst
+        case logs
+        case lifecycle
         case setup
 
         var id: String { rawValue }
@@ -33,6 +35,8 @@ final class ControlCenterStore {
             case .studio: return "Workflow Studio"
             case .optimization: return "Optimization Lab"
             case .analyst: return "AI Analyst"
+            case .logs: return "LLM Logs"
+            case .lifecycle: return "Updates & Models"
             case .setup: return "Setup & Providers"
             }
         }
@@ -49,6 +53,8 @@ final class ControlCenterStore {
             case .studio: return "point.3.connected.trianglepath.dotted"
             case .optimization: return "wand.and.stars"
             case .analyst: return "sparkles"
+            case .logs: return "doc.text.magnifyingglass"
+            case .lifecycle: return "arrow.triangle.2.circlepath.circle"
             case .setup: return "slider.horizontal.3"
             }
         }
@@ -172,6 +178,14 @@ final class ControlCenterStore {
     var isAskingAnalyst: Bool = false
     var analystError: String? = nil
     var analystAnswer: AnalystAnswerDTO?
+    var llmLogs: [LlmLogEntryDTO] = []
+    var llmLogStats: LlmLogStatsDTO?
+    var fleetCurrency: FleetCurrencyResponse?
+    var remoteOperations: [RemoteOperationJobDTO] = []
+    var fleetAudit: [FleetAuditEntryDTO] = []
+    var isCollectingLogs: Bool = false
+    var isCheckingCurrency: Bool = false
+    var activeOperationJob: RemoteOperationJobDTO?
     var inspectorTitle: String = "Inspector"
     var inspectorJSON: String = "Select any node, flow, machine, or run to inspect."
     var isCommandPalettePresented: Bool = false
@@ -199,6 +213,15 @@ final class ControlCenterStore {
 
     var isDiscovering = false
     var discoveryStatusMessage: String?
+
+    // Remediation Command Center State
+    var remediationIncidents: [RemediationIncidentDTO] = []
+    var selectedRemediationIncident: RemediationIncidentDTO?
+    var activeRemediationPlan: RemediationPlanDTO?
+    var remediationComparison: RemediationComparisonDTO?
+    var remediationPipeline: RemediationPipelineDTO?
+    var compatibilityReport: ComponentCompatibilityDTO?
+    var remediationTerminalLog: String = "[terminal] Ready."
     var isRunningInference = false
     var lastActionError: String?
 
@@ -212,21 +235,29 @@ final class ControlCenterStore {
     private let logger = Logger(subsystem: "ai.wazir.control-center", category: "app")
     private let logFileURL: URL
 
+    private static func resolveWazirHomeURL() -> URL {
+        if let raw = ProcessInfo.processInfo.environment["WAZIR_HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            return URL(fileURLWithPath: raw, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".wazir", isDirectory: true)
+    }
+
     init() {
         let info = Bundle.main.infoDictionary
         let buildId = (info?["WazirBuildIdentifier"] as? String)
             ?? (info?["CFBundleVersion"] as? String)
             ?? "dev"
         self.appBuildIdentifier = buildId
-        self.logFileURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".wazir/logs", isDirectory: true)
+        self.logFileURL = Self.resolveWazirHomeURL()
+            .appendingPathComponent("logs", isDirectory: true)
             .appendingPathComponent("control-center-macos.log", isDirectory: false)
         hydrateFromLocalCache()
     }
 
     private func hydrateFromLocalCache() {
         let t0 = Date()
-        let wazirDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".wazir", isDirectory: true)
+        let wazirDir = Self.resolveWazirHomeURL()
         let setupURL = wazirDir.appendingPathComponent("studio-setup.json")
         let snapshotURL = wazirDir.appendingPathComponent("studio-snapshot.json")
         let decoder = ControlPlaneJSON.makeDecoder()
@@ -258,7 +289,7 @@ final class ControlCenterStore {
     }
 
     private func saveSnapshotToDisk() {
-        let wazirDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".wazir", isDirectory: true)
+        let wazirDir = Self.resolveWazirHomeURL()
         try? FileManager.default.createDirectory(at: wazirDir, withIntermediateDirectories: true)
         let snapshotURL = wazirDir.appendingPathComponent("studio-snapshot.json")
         let snap = StudioSnapshotCache(
@@ -623,6 +654,12 @@ final class ControlCenterStore {
                         if let runsRes = try? await client.fetchRuns() {
                             self.runs = runsRes.runs
                         }
+                    } else if event.event.hasPrefix("remediation.") {
+                        self.remediationTerminalLog += "\n[\(event.event)] \(event.data)"
+                        if let activeId = self.activeRemediationPlan?.remediationId,
+                           let updated = try? await client.getRemediationPlan(remediationId: activeId) {
+                            self.activeRemediationPlan = updated
+                        }
                     }
                 }
             } catch {
@@ -703,18 +740,106 @@ final class ControlCenterStore {
         if let v = await runsTask { runsInvestigation = v }
         if let v = await optTask { goalOptimization = v }
         if let v = await briefTask { analystBriefing = v }
+        await loadFleetLogs()
+        await loadFleetCurrency(online: false)
+    }
+
+    func loadFleetLogs(machineId: String = "all", runtime: String = "all", level: String = "all") async {
+        guard let activeClient = client else { return }
+        if let res = try? await activeClient.fetchFleetLogs(machineId: machineId, runtime: runtime, level: level) {
+            llmLogs = res.logs
+            llmLogStats = res.stats
+        }
+    }
+
+    func collectFleetLogs(includeRemote: Bool = true) async {
+        guard let activeClient = client, !isCollectingLogs else { return }
+        isCollectingLogs = true
+        defer { isCollectingLogs = false }
+        do {
+            let res = try await activeClient.collectFleetLogs(includeRemote: includeRemote)
+            llmLogStats = res.stats
+            await loadFleetLogs()
+        } catch {
+            lastActionError = "Log collection failed: \(error.localizedDescription)"
+        }
+    }
+
+    func loadFleetCurrency(online: Bool = false) async {
+        guard let activeClient = client else { return }
+        isCheckingCurrency = true
+        defer { isCheckingCurrency = false }
+        do {
+            fleetCurrency = try await activeClient.fetchFleetCurrency(online: online)
+            await loadFleetOperations()
+        } catch {
+            lastActionError = "Currency check failed: \(error.localizedDescription)"
+        }
+    }
+
+    func loadFleetOperations() async {
+        guard let activeClient = client else { return }
+        if let res = try? await activeClient.fetchFleetOperations() {
+            remoteOperations = res.operations
+            fleetAudit = res.audit
+        }
+    }
+
+    func runRemoteModelAction(action: String, machineId: String, modelName: String, targetModelName: String? = nil, force: Bool = false) async {
+        guard let activeClient = client else { return }
+        lastActionError = nil
+        do {
+            var job = try await activeClient.manageRemoteModel(
+                action: action,
+                machineId: machineId,
+                modelName: modelName,
+                targetModelName: targetModelName,
+                removeOld: action == "upgrade",
+                force: force
+            )
+            activeOperationJob = job
+            while job.status == "running" {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                job = try await activeClient.pollFleetOperation(jobId: job.jobId)
+                activeOperationJob = job
+            }
+            await loadFleetCurrency(online: false)
+        } catch {
+            lastActionError = "Model \(action) failed: \(error.localizedDescription)"
+        }
+    }
+
+    func runRemoteServerUpgrade(machineId: String, runtime: String, dryRun: Bool) async {
+        guard let activeClient = client else { return }
+        lastActionError = nil
+        do {
+            var job = try await activeClient.upgradeRemoteServer(machineId: machineId, runtime: runtime, dryRun: dryRun)
+            activeOperationJob = job
+            while job.status == "running" {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                job = try await activeClient.pollFleetOperation(jobId: job.jobId)
+                activeOperationJob = job
+            }
+            await loadFleetCurrency(online: false)
+        } catch {
+            lastActionError = "Server upgrade failed: \(error.localizedDescription)"
+        }
     }
 
     func testAllEndpointsV7() async {
         guard let activeClient = client else { return }
         isSyncingBackground = true
         defer { isSyncingBackground = false }
-        if let res = try? await activeClient.testAllEndpoints() {
+        do {
+            let res = try await activeClient.testAllEndpoints()
             endpointObservatory = EndpointObservatoryResponse(
                 endpoints: res.endpoints,
-                byRuntime: endpointObservatory?.byRuntime ?? [],
-                lowestLatency: endpointObservatory?.lowestLatency
+                byRuntime: res.byRuntime ?? endpointObservatory?.byRuntime ?? [],
+                lowestLatency: res.lowestLatency ?? endpointObservatory?.lowestLatency
             )
+        } catch {
+            lastActionError = "Endpoint test-all failed: \(error.localizedDescription)"
+            writeLog("testAllEndpointsV7 failed: \(error.localizedDescription)")
         }
     }
 
@@ -731,9 +856,15 @@ final class ControlCenterStore {
         goalOptimization = try? await client?.analyzeOptimizationGoals(goal: goal)
     }
 
-    func applyOptimizationAction(id: String, action: String) async {
-        _ = try? await client?.applyOptimizationAction(id: id, action: action)
-        await analyzeOptimizationGoal(selectedOptimizationGoal)
+    func applyOptimizationAction(id: String, action: String, title: String? = nil, candidateAction: String? = nil) async {
+        lastActionError = nil
+        do {
+            _ = try await client?.applyOptimizationAction(id: id, action: action, title: title, candidateAction: candidateAction)
+            await analyzeOptimizationGoal(selectedOptimizationGoal)
+        } catch {
+            lastActionError = "Optimization action '\(action)' failed: \(error.localizedDescription)"
+            writeLog("applyOptimizationAction failed: \(error.localizedDescription)")
+        }
     }
 
     func openAnalystWithContext(_ label: String, prompt: String, mode: String? = nil) {
@@ -742,6 +873,119 @@ final class ControlCenterStore {
         analystQuestion = prompt
         selectedNavigationItem = .analyst
         Task { await askAnalyst(mode: mode) }
+    }
+
+    func loadRemediationCommandCenter() async {
+        lastActionError = nil
+        do {
+            async let incTask = client?.listRemediationIncidents()
+            async let pipeTask = client?.getRemediationPipeline()
+            async let compatTask = client?.getCompatibility()
+            let (incRes, pipeRes, compatRes) = try await (incTask, pipeTask, compatTask)
+            if let incRes { remediationIncidents = incRes.incidents }
+            if let pipeRes { remediationPipeline = pipeRes }
+            if let compatRes { compatibilityReport = compatRes }
+        } catch {
+            lastActionError = "Failed to load remediation center: \(error.localizedDescription)"
+        }
+    }
+
+    func inspectIncidentEvidence(_ incident: RemediationIncidentDTO) async {
+        selectedRemediationIncident = incident
+        do {
+            if let ev = try await client?.getIncidentEvidence(incidentId: incident.incidentId) {
+                inspect(title: "Evidence: \(incident.title)", value: ev)
+                remediationTerminalLog += "\n[evidence] Loaded \(ev.evidenceRuns.count) run(s) for \(incident.incidentId)"
+            }
+        } catch {
+            lastActionError = "Failed to load evidence: \(error.localizedDescription)"
+        }
+    }
+
+    func prepareRemediationPlan(for incident: RemediationIncidentDTO) async {
+        selectedRemediationIncident = incident
+        lastActionError = nil
+        do {
+            if let plan = try await client?.createRemediationPlan(incidentId: incident.incidentId, projectId: incident.projectId) {
+                activeRemediationPlan = plan
+                remediationTerminalLog += "\n[plan] Created \(plan.remediationId) (\(plan.repairType))"
+                await loadRemediationCommandCenter()
+            }
+        } catch {
+            lastActionError = "Failed to create repair plan: \(error.localizedDescription)"
+        }
+    }
+
+    func diagnoseIncident(_ incident: RemediationIncidentDTO) async {
+        selectedRemediationIncident = incident
+        lastActionError = nil
+        do {
+            if let plan = try await client?.diagnoseIncident(incidentId: incident.incidentId, projectId: incident.projectId) {
+                activeRemediationPlan = plan
+                remediationTerminalLog += "\n[diagnose] \(plan.remediationId) -> \(plan.rootCauseClassification)"
+                await loadRemediationCommandCenter()
+            }
+        } catch {
+            lastActionError = "Failed to diagnose incident: \(error.localizedDescription)"
+            remediationTerminalLog += "\n[error] diagnose failed: \(error.localizedDescription)"
+        }
+    }
+
+    func rejectRemediationPlan(remediationId: String, reason: String = "Rejected in macOS Control Center") async {
+        await runRemediationStep("reject", remediationId: remediationId, reason: reason)
+    }
+
+    func cancelRemediationPlan(remediationId: String, reason: String? = "Cancelled in macOS Control Center") async {
+        await runRemediationStep("cancel", remediationId: remediationId, reason: reason ?? "Cancelled in macOS Control Center")
+    }
+
+    func compareRemediationPlan(remediationId: String) async {
+        lastActionError = nil
+        do {
+            if let comp = try await client?.compareRemediationPlan(remediationId: remediationId) {
+                remediationComparison = comp
+                remediationTerminalLog += "\n[compare] \(remediationId): \(comp.summary ?? "loaded")"
+            }
+        } catch {
+            lastActionError = "Failed to compare remediation plan: \(error.localizedDescription)"
+        }
+    }
+
+    func runRemediationStep(_ step: String, remediationId: String, reason: String? = nil) async {
+        lastActionError = nil
+        do {
+            let plan: RemediationPlanDTO?
+            switch step {
+            case "preflight":
+                plan = try await client?.preflightRemediationPlan(remediationId: remediationId)
+            case "approve":
+                plan = try await client?.approveRemediationPlan(remediationId: remediationId, reason: reason ?? "Approved in macOS Control Center")
+            case "reject":
+                plan = try await client?.rejectRemediationPlan(remediationId: remediationId, reason: reason ?? "Rejected in macOS Control Center")
+            case "cancel":
+                plan = try await client?.cancelRemediationPlan(remediationId: remediationId, reason: reason)
+            case "execute":
+                remediationTerminalLog += "\n[execute] Running \(remediationId)..."
+                plan = try await client?.executeRemediationPlan(remediationId: remediationId)
+                if let out = plan?.executionResult?.stdout, !out.isEmpty {
+                    remediationTerminalLog += "\n\(out)"
+                }
+            case "verify":
+                plan = try await client?.verifyRemediationPlan(remediationId: remediationId)
+            case "rollback":
+                plan = try await client?.rollbackRemediationPlan(remediationId: remediationId, reason: reason ?? "Rolled back in macOS Control Center")
+            default:
+                plan = nil
+            }
+            if let plan {
+                activeRemediationPlan = plan
+                remediationTerminalLog += "\n[\(step)] \(plan.remediationId) -> \(plan.state)"
+                await loadRemediationCommandCenter()
+            }
+        } catch {
+            lastActionError = "Remediation \(step) failed: \(error.localizedDescription)"
+            remediationTerminalLog += "\n[error] \(step) failed: \(error.localizedDescription)"
+        }
     }
 
     func extractLocalSetup() async {

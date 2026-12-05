@@ -31,9 +31,9 @@ export class EndpointObservatoryService {
     const endpoints: EndpointObservatoryEntry[] = raw.map((ep: any) => {
       const mid = this.identity.resolveMachineId(ep.machine_id);
       const readinessState: EndpointReadinessState =
+        ep.health_level === 'offline' ? 'offline' :
         ep.inference_ok ? 'inference_verified' :
-        ep.reachability_ok ? 'reachable' :
-        ep.health_level === 'offline' ? 'offline' : 'configured';
+        ep.reachability_ok ? 'reachable' : 'configured';
       return {
         id: ep.id,
         machineId: mid,
@@ -67,8 +67,10 @@ export class EndpointObservatoryService {
     const endpoints = this.store.listEndpoints();
     await Promise.all(endpoints.map(async (ep: any) => {
       const t0 = Date.now();
-      const probePath = ep.runtime === 'ollama' ? '/api/tags' : '/v1/models';
-      const target = `${String(ep.url).replace(/\/$/, '')}${probePath}`;
+      const base = String(ep.url).replace(/\/+$/, '');
+      const target = ep.runtime === 'ollama'
+        ? `${base.replace(/\/v1$/i, '')}/api/tags`
+        : (/\/v1$/i.test(base) ? `${base}/models` : `${base}/v1/models`);
       try {
         const res = await fetch(target, { signal: AbortSignal.timeout(timeoutMs) });
         const latencyMs = Date.now() - t0;
@@ -76,6 +78,7 @@ export class EndpointObservatoryService {
           ...ep,
           reachability_ok: res.ok ? 1 : 0,
           service_ok: res.ok ? 1 : 0,
+          inference_ok: res.ok ? ep.inference_ok : 0,
           health_level: res.ok ? 'service_responding' : 'offline',
           latency_ms: latencyMs,
           last_checked_at: new Date().toISOString(),
@@ -86,6 +89,7 @@ export class EndpointObservatoryService {
           ...ep,
           reachability_ok: 0,
           service_ok: 0,
+          inference_ok: 0,
           health_level: 'offline',
           latency_ms: Date.now() - t0,
           last_checked_at: new Date().toISOString(),
@@ -95,6 +99,13 @@ export class EndpointObservatoryService {
     }));
     const obs = this.listObservatory();
     const healthy = obs.endpoints.filter(e => e.readinessState === 'inference_verified' || e.readinessState === 'reachable').length;
-    return { tested: obs.endpoints.length, healthy, offline: obs.endpoints.length - healthy, endpoints: obs.endpoints };
+    return {
+      tested: obs.endpoints.length,
+      healthy,
+      offline: obs.endpoints.length - healthy,
+      endpoints: obs.endpoints,
+      byRuntime: obs.byRuntime,
+      lowestLatency: obs.lowestLatency,
+    };
   }
 }

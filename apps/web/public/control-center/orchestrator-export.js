@@ -10,11 +10,9 @@ export function buildOrchestratorPrompt(ctx) {
   const lines = [];
   lines.push('# Orchestrator Improvement Brief — Wazir Fleet Intelligence Studio');
   lines.push('');
-  lines.push('You are the local orchestrator (`m5pro`, Ollama `lfm3:1.7b-q8_0`, `http://127.0.0.1:11434/v1`) for a');
-  lines.push('distributed LLM fleet (`dgx`, `jetson`, `gx10`, `studio`, `rtx_desktop`) defined in `/Users/wael/Code/llm-fleet.json`');
-  lines.push('and `/Users/wael/Code/AGENTS.md`. The evidence below was captured live from the Wazir Fleet Intelligence');
-  lines.push('Studio. Use it to propose concrete edits to `llm-fleet.json` routing rules / role assignments, or to the');
-  lines.push('task-decomposition heuristics you use when fanning work out to the worker farm.');
+  lines.push('You are the local orchestrator for a distributed LLM fleet.');
+  lines.push('Resolve fleet configuration dynamically from `WAZIR_FLEET_CONFIG` or `~/.wazir/fleet-hosts.json`,');
+  lines.push('and verify target project paths via Control Center API before executing any change.');
   lines.push('');
   lines.push(`_Generated ${new Date().toISOString()}_`);
   lines.push('');
@@ -60,6 +58,25 @@ export function buildOrchestratorPrompt(ctx) {
     lines.push('');
   }
 
+  if (ctx.currency) {
+    lines.push('## Outdated Servers & Models');
+    for (const s of (ctx.currency.servers || []).filter((x) => x.status === 'outdated')) {
+      lines.push(`- Server ${s.machineName} (${s.runtime}): installed ${s.installedVersion || 'unknown'}, latest ${s.latestVersion || 'n/a'}`);
+    }
+    for (const m of (ctx.currency.models || []).filter((x) => x.status !== 'up_to_date')) {
+      lines.push(`- Model ${m.modelName} on ${m.machineName}: ${m.status}${m.recommendedUpgrade ? ` -> upgrade to ${m.recommendedUpgrade}` : ''}`);
+    }
+    lines.push('');
+  }
+
+  if (ctx.logErrors?.length) {
+    lines.push('## Recent LLM Server Log Errors');
+    for (const e of ctx.logErrors.slice(0, 8)) {
+      lines.push(`- [${e.machine_id}/${e.runtime}] ${e.message}`);
+    }
+    lines.push('');
+  }
+
   lines.push('## Task');
   lines.push('1. Identify which of the above root causes are caused by routing subtasks to the wrong fleet node or model.');
   lines.push('2. Propose exact edits to `llm-fleet.json` (`routing_policy`, per-node `roles`, `max_concurrency`) or `AGENTS.md`');
@@ -72,37 +89,50 @@ export function buildOrchestratorPrompt(ctx) {
 }
 
 export function showExportModal(promptText) {
+  document.querySelectorAll('.export-modal-backdrop').forEach((el) => el.remove());
+
   const backdrop = document.createElement('div');
   backdrop.className = 'export-modal-backdrop';
   backdrop.innerHTML = `
     <div class="export-modal">
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <h3 style="margin:0;">Export Prompt for Orchestrator</h3>
-        <button class="btn btn-sm" id="export-modal-close">Close</button>
+        <button class="btn btn-sm" id="export-modal-close" type="button">Close</button>
       </div>
       <p style="margin:0;color:var(--text-secondary);font-size:12px;">
         Copy this into your orchestrator session (m5pro / lfm3), or download it and hand it to <code>fleet_dispatch.py</code>.
       </p>
-      <textarea id="export-modal-text" readonly>${promptText.replace(/</g, '&lt;')}</textarea>
+      <textarea id="export-modal-text" readonly></textarea>
       <div style="display:flex;gap:8px;justify-content:flex-end;">
-        <button class="btn" id="export-modal-download">Download .md</button>
-        <button class="btn btn-primary" id="export-modal-copy">Copy to Clipboard</button>
+        <button class="btn" id="export-modal-download" type="button">Download .md</button>
+        <button class="btn btn-primary" id="export-modal-copy" type="button">Copy to Clipboard</button>
       </div>
     </div>
   `;
+  const textarea = backdrop.querySelector('#export-modal-text');
+  textarea.value = promptText;
   document.body.appendChild(backdrop);
 
-  const close = () => backdrop.remove();
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  const close = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    backdrop.remove();
+  };
+  document.addEventListener('keydown', onKeyDown);
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(); });
   backdrop.querySelector('#export-modal-close').addEventListener('click', close);
   backdrop.querySelector('#export-modal-copy').addEventListener('click', async () => {
+    const btn = backdrop.querySelector('#export-modal-copy');
     try {
       await navigator.clipboard.writeText(promptText);
-      const btn = backdrop.querySelector('#export-modal-copy');
       btn.textContent = 'Copied!';
       setTimeout(() => { btn.textContent = 'Copy to Clipboard'; }, 1500);
     } catch {
-      backdrop.querySelector('#export-modal-text').select();
+      textarea.select();
+      btn.textContent = 'Selected — press Cmd/Ctrl+C';
+      setTimeout(() => { btn.textContent = 'Copy to Clipboard'; }, 2000);
     }
   });
   backdrop.querySelector('#export-modal-download').addEventListener('click', () => {
@@ -114,6 +144,6 @@ export function showExportModal(promptText) {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 }

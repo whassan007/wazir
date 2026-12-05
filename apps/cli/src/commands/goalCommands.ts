@@ -534,8 +534,10 @@ export async function goalResultsCommand(
     if (!runRes.ok) return formatError(runRes, options.json);
 
     run = runRes.data.run ?? runRes.data;
-    const attempts = attemptsRes.ok ? (attemptsRes.data.attempts ?? attemptsRes.data ?? []) : [];
-    evidence = evidenceRes.ok ? (evidenceRes.data.evidence ?? evidenceRes.data ?? []) : [];
+    const rawAttempts = attemptsRes.ok ? (attemptsRes.data.attempts ?? attemptsRes.data ?? []) : [];
+    const attempts = Array.isArray(rawAttempts) ? rawAttempts : [];
+    const rawEvidence = evidenceRes.ok ? (evidenceRes.data.evidence ?? evidenceRes.data ?? []) : [];
+    evidence = Array.isArray(rawEvidence) ? rawEvidence : [];
     artifacts = [];
 
     fullData = {

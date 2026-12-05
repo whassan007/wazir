@@ -215,6 +215,10 @@ export function registerFleetCockpitRoutes(app: Express, options: FleetCockpitRo
         .map((l) => l.correctiveDirective),
     };
     runs.set(runId, run);
+    if (runs.size > 500) {
+      const oldestKey = runs.keys().next().value;
+      if (oldestKey !== undefined) runs.delete(oldestKey);
+    }
     emitEvent('run.created', run);
     res.status(201).json(run);
   });
@@ -243,6 +247,7 @@ export function registerFleetCockpitRoutes(app: Express, options: FleetCockpitRo
         sseClients.delete(res);
       }
     }, 15_000);
+    timer.unref();
     req.on('close', () => {
       clearInterval(timer);
       sseClients.delete(res);

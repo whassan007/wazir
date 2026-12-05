@@ -31,6 +31,9 @@ export class BenchmarkAndAnalyticsService {
     };
 
     const cutoffMs = cutoffs[range];
+    if (cutoffMs === undefined) {
+      return records;
+    }
     return records.filter(record => now - Date.parse(record.created_at) <= cutoffMs);
   }
 
@@ -94,7 +97,20 @@ export class BenchmarkAndAnalyticsService {
     prompt: string;
     repeats?: number;
   }): Promise<{ stats: BenchmarkStats; samples: PerformanceHistoryRecord[] }> {
-    const repeats = params.repeats ?? 5;
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(params.endpointUrl);
+    } catch {
+      throw new Error('Valid http/https endpointUrl is required');
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      throw new Error('Valid http/https endpointUrl is required');
+    }
+    if (typeof params.modelId !== 'string' || !params.modelId.trim()) {
+      throw new Error('modelId is required');
+    }
+
+    const repeats = Math.max(1, Math.min(20, Math.floor(Number(params.repeats ?? 5) || 5)));
     const samples: PerformanceHistoryRecord[] = [];
 
     for (let i = 0; i < repeats; i++) {
@@ -117,6 +133,7 @@ export class BenchmarkAndAnalyticsService {
             max_tokens: 100,
             stream: false,
           }),
+          signal: AbortSignal.timeout(30_000),
         });
 
         if (!response.ok) {

@@ -104,6 +104,10 @@ function isSuccess(status?: string | null): boolean {
   return ['succeeded', 'completed', 'ok', 'passed'].includes((status || '').toLowerCase());
 }
 
+function isFailure(status?: string | null): boolean {
+  return ['failed', 'error', 'timeout', 'cancelled'].includes((status || '').toLowerCase());
+}
+
 export function normalizeTaskType(raw?: string | null): string {
   const s = (raw || '').trim().toLowerCase();
   if (!s) return 'General';
@@ -351,7 +355,7 @@ export class ModelCatalogService {
 
       entry.attempts += 1;
       if (ok) entry.succeeded += 1;
-      else {
+      else if (isFailure(run.status)) {
         entry.failed += 1;
         entry.wastedTokens += totTok;
       }
@@ -416,7 +420,7 @@ export class ModelCatalogService {
       };
       tAcc.attempts += 1;
       if (ok) tAcc.succeeded += 1;
-      else {
+      else if (isFailure(run.status)) {
         tAcc.failed += 1;
         tAcc.wastedTokens += totTok;
       }

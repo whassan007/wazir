@@ -121,7 +121,9 @@ export class IntelligenceV7Service {
       const model = run.model_id || 'unknown';
       const out = isSuccess(run.status) ? 'Succeeded' : isFailure(run.status) ? 'Failed' : 'Other';
       const role = run.authority || 'operator';
-      const failCat = isFailure(run.status) ? (run.error?.slice(0, 24) || 'execution_error') : 'none';
+      const failCat = isFailure(run.status)
+        ? getFailureCauseMeta(classifyFailureError(run.error, run.pattern, run.model_id)).title
+        : 'none';
 
       let cols: string[];
       if (perspective === 'project') cols = [proj, src, mach, model, out];
@@ -368,6 +370,11 @@ export class IntelligenceV7Service {
     const catalog = this.modelCatalog.buildCatalog();
     const obs = this.endpointObservatory.listObservatory();
     let runs = this.store.listRuns();
+    if (opts.windowHours && opts.windowHours > 0) {
+      const cutoff = new Date(Date.now() - opts.windowHours * 3600 * 1000).toISOString();
+      const inWindow = runs.filter(r => r.created_at >= cutoff);
+      if (inWindow.length > 0) runs = inWindow;
+    }
     if (opts.projectId && opts.projectId !== 'all') {
       runs = runs.filter(r => (r.project_id || 'Unattributed Project') === opts.projectId);
     }
@@ -522,16 +529,25 @@ export class IntelligenceV7Service {
     const pattern = opts.pattern && EXECUTION_PATTERNS.includes(opts.pattern as any) ? opts.pattern : 'fan_out_fan_in';
     const orchestrator = opts.orchestrator || 'gemini';
 
+    const plantTargets = online.length > 0
+      ? online.slice(0, 3).map(m => ({
+          id: `plant_${m.id}`,
+          kind: 'plant',
+          label: m.name,
+          detail: `${m.ramGb ?? '?'}GB · ${m.installedModels[0] ?? 'local'}`,
+        }))
+      : [{
+          id: 'plant_local',
+          kind: 'plant',
+          label: 'Local Runtime',
+          detail: 'Fallback local worker',
+        }];
+
     const nodes = [
       { id: 'reservoir_in', kind: 'reservoir_in', label: 'Objective Reservoir', detail: objective.slice(0, 80) },
       { id: 'pump_orch', kind: 'pump', label: `Orchestrator (${orchestrator})`, detail: `Pattern: ${pattern}` },
       { id: 'manifold_split', kind: 'manifold', label: 'Task Manifold', detail: `${Math.max(1, online.length)} eligible nodes` },
-      ...online.slice(0, 3).map((m, i) => ({
-        id: `plant_${m.id}`,
-        kind: 'plant',
-        label: m.name,
-        detail: `${m.ramGb ?? '?'}GB · ${m.installedModels[0] ?? 'local'}`,
-      })),
+      ...plantTargets,
       { id: 'filter_qa', kind: 'filter_gate', label: 'Verification Gate', detail: 'Independent QA + Policy' },
       { id: 'reservoir_out', kind: 'reservoir_out', label: 'Verified Output', detail: 'Learning Engine Feedback' },
     ];
@@ -539,8 +555,8 @@ export class IntelligenceV7Service {
     const edges: Array<{ source: string; target: string }> = [
       { source: 'reservoir_in', target: 'pump_orch' },
       { source: 'pump_orch', target: 'manifold_split' },
-      ...online.slice(0, 3).map(m => ({ source: 'manifold_split', target: `plant_${m.id}` })),
-      ...online.slice(0, 3).map(m => ({ source: `plant_${m.id}`, target: 'filter_qa' })),
+      ...plantTargets.map(p => ({ source: 'manifold_split', target: p.id })),
+      ...plantTargets.map(p => ({ source: p.id, target: 'filter_qa' })),
       { source: 'filter_qa', target: 'reservoir_out' },
     ];
 

@@ -36,6 +36,10 @@ struct ContentView: View {
                         OptimizationLabView(store: store)
                     case .analyst:
                         AiAnalystView(store: store)
+                    case .logs:
+                        FleetLogsView(store: store)
+                    case .lifecycle:
+                        FleetLifecycleView(store: store)
                     case .setup:
                         SetupWorkspaceView(store: store)
                     }
@@ -102,7 +106,16 @@ struct ContentView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Control Plane Diagnostics").font(.headline)
                         Text("URL: \(store.apiBaseURL)").font(.caption.monospaced())
-                        Text("Version: \(store.backendVersion ?? "-")").font(.caption)
+                        Text("Backend Version: \(store.backendVersion ?? "-")").font(.caption)
+                        Text("App Build: \(store.appBuildIdentifier)").font(.caption.monospaced())
+                        if let compat = store.compatibilityReport {
+                            HStack(spacing: 6) {
+                                Image(systemName: compat.compatible ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
+                                    .foregroundStyle(compat.compatible ? .green : .orange)
+                                Text(compat.compatible ? "Compatible (Schema \(compat.apiSchemaVersion))" : "Incompatible: \(compat.mismatches.joined(separator: ", "))")
+                                    .font(.caption)
+                            }
+                        }
                         Text("State: \(store.connectionState.label)").font(.caption)
                         if store.connectionState != .connected {
                             Button("Retry Connection") {

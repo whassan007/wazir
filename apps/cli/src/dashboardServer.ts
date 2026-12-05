@@ -2,6 +2,7 @@ import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
+import { resolveAuthoritativePackageVersion } from './version.js';
 import fs from 'node:fs';
 import { exec } from 'node:child_process';
 import type { RookEngine } from './engine.js';
@@ -812,7 +813,7 @@ export async function startDashboardServer(
       res.end(
         JSON.stringify({
           name: 'wazir',
-          version: '0.1.2',
+          version: resolveAuthoritativePackageVersion(),
           description:
             'Wazir is a model- and runtime-agnostic meta-harness that schedules AI agents, models, tools, and compute to execute tasks across local and distributed environments.',
           computerId: localId,

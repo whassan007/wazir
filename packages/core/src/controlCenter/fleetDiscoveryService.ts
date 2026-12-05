@@ -3,12 +3,13 @@ import path from 'path';
 import os from 'os';
 import net from 'net';
 import http from 'http';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { URL } from 'url';
 import type { ControlCenterStore } from './controlCenterStore.js';
+import { normalizeEndpointBaseUrl, validateFleetEndpointUrl } from './fleetSecurityGuard.js';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 interface ControlCenterMachineRecord {
   id: string;
@@ -161,7 +162,7 @@ export class FleetDiscoveryService {
 
   private async getTailscalePeers(): Promise<TailscalePeerRecord[]> {
     try {
-      const { stdout } = await execAsync('tailscale status --json');
+      const { stdout } = await execFileAsync('tailscale', ['status', '--json'], { timeout: 3000 });
       const data = JSON.parse(stdout);
       return (data.Peers || []) as TailscalePeerRecord[];
     } catch {
@@ -235,81 +236,48 @@ export class FleetDiscoveryService {
   }
 
   private async probeOllamaTags(url: string, timeoutMs: number): Promise<{ ok: boolean; models?: string[]; latencyMs?: number; error?: string }> {
-    const res = await this.probeHTTP(`${url}/api/tags`, timeoutMs);
-    if (!res.ok) return { ok: false, latencyMs: res.latencyMs };
+    const startTime = Date.now();
     try {
-      const data = JSON.parse(res.latencyMs ? '' : ''); // placeholder; actual parsing below
-      // We'll re-fetch with full response body
-      return this.probeOllamaTagsWithBody(url, timeoutMs);
-    } catch {
-      return { ok: false, latencyMs: res.latencyMs };
+      const base = normalizeEndpointBaseUrl(url, 'ollama');
+      validateFleetEndpointUrl(base);
+      const res = await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(timeoutMs) });
+      const latencyMs = Date.now() - startTime;
+      if (!res.ok) {
+        return { ok: false, latencyMs, error: `HTTP ${res.status}` };
+      }
+      const parsed = (await res.json()) as { models?: Array<{ name?: string }> };
+      const models = (parsed.models || []).map((m) => m.name || '').filter(Boolean);
+      return { ok: true, models, latencyMs };
+    } catch (err) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - startTime,
+        error: err instanceof Error ? err.message : 'unreachable',
+      };
     }
   }
 
-  private async probeOllamaTagsWithBody(url: string, timeoutMs: number): Promise<{ ok: boolean; models?: string[]; latencyMs?: number; error?: string }> {
-    return new Promise((resolve) => {
-      const startTime = Date.now();
-      let resolved = false;
-
-      http.get(`${url}/api/tags`, { timeout: timeoutMs }, (res) => {
-        if (resolved) return;
-        let data = '';
-        res.on('data', chunk => data += chunk);
-        res.on('end', () => {
-          if (resolved) return;
-          resolved = true;
-          const latencyMs = Date.now() - startTime;
-          try {
-            const parsed = JSON.parse(data);
-            const models = (parsed.models || []).map((m: any) => m.name || '');
-            resolve({ ok: true, models, latencyMs });
-          } catch {
-            resolve({ ok: false, latencyMs });
-          }
-        });
-      }).on('error', (err) => {
-        if (resolved) return;
-        resolved = true;
-        resolve({ ok: false, latencyMs: Date.now() - startTime, error: err.message });
-      }).on('timeout', () => {
-        if (resolved) return;
-        resolved = true;
-        resolve({ ok: false, latencyMs: Date.now() - startTime, error: 'timeout' });
-      });
-    });
-  }
-
   private async probeOpenAICompatModels(url: string, timeoutMs: number): Promise<{ ok: boolean; models?: string[]; latencyMs?: number; error?: string }> {
-    return new Promise((resolve) => {
-      const startTime = Date.now();
-      let resolved = false;
-
-      http.get(`${url}/v1/models`, { timeout: timeoutMs }, (res) => {
-        if (resolved) return;
-        let data = '';
-        res.on('data', chunk => data += chunk);
-        res.on('end', () => {
-          if (resolved) return;
-          resolved = true;
-          const latencyMs = Date.now() - startTime;
-          try {
-            const parsed = JSON.parse(data);
-            const models = (parsed.data || []).map((m: any) => m.id || '');
-            resolve({ ok: true, models, latencyMs });
-          } catch {
-            resolve({ ok: false, latencyMs });
-          }
-        });
-      }).on('error', (err) => {
-        if (resolved) return;
-        resolved = true;
-        resolve({ ok: false, latencyMs: Date.now() - startTime, error: err.message });
-      }).on('timeout', () => {
-        if (resolved) return;
-        resolved = true;
-        resolve({ ok: false, latencyMs: Date.now() - startTime, error: 'timeout' });
-      });
-    });
+    const startTime = Date.now();
+    try {
+      const base = String(url || '').trim().replace(/\/+$/, '');
+      validateFleetEndpointUrl(base);
+      const target = /\/v1$/i.test(base) ? `${base}/models` : `${base}/v1/models`;
+      const res = await fetch(target, { signal: AbortSignal.timeout(timeoutMs) });
+      const latencyMs = Date.now() - startTime;
+      if (!res.ok) {
+        return { ok: false, latencyMs, error: `HTTP ${res.status}` };
+      }
+      const parsed = (await res.json()) as { data?: Array<{ id?: string }> };
+      const models = (parsed.data || []).map((m) => m.id || '').filter(Boolean);
+      return { ok: true, models, latencyMs };
+    } catch (err) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - startTime,
+        error: err instanceof Error ? err.message : 'unreachable',
+      };
+    }
   }
 
   private async probeInference(
@@ -542,8 +510,10 @@ export class FleetDiscoveryService {
     };
 
     const statePath = path.join(this.wazirHome, 'fleet-state.json');
-    fs.mkdirSync(this.wazirHome, { recursive: true });
-    fs.writeFileSync(statePath, JSON.stringify(state, null, 2));
+    const tmpPath = `${statePath}.${process.pid}.tmp`;
+    fs.mkdirSync(this.wazirHome, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), { mode: 0o600 });
+    fs.renameSync(tmpPath, statePath);
   }
 
   public async discoverAll(options?: { probeInference?: boolean; timeoutMs?: number }): Promise<FleetHost[]> {
@@ -688,6 +658,7 @@ export class FleetDiscoveryService {
 
     const storedEndpoint = this.store?.getEndpoint(endpointId);
     if (storedEndpoint) {
+      validateFleetEndpointUrl(storedEndpoint.url);
       const parsed = new URL(storedEndpoint.url);
       const host = parsed.hostname;
       const port = storedEndpoint.port || (parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80));

@@ -201,7 +201,8 @@ struct SankeyCanvasView: View {
 
             for node in colNodes {
                 let h = max(16, min(avail, avail * (max(1.0, node.value) / totalVal)))
-                let rect = CGRect(x: barX, y: y, width: barWidth, height: min(h, topY + usableH - y))
+                let remaining = max(0, topY + usableH - y)
+                let rect = CGRect(x: barX, y: y, width: barWidth, height: max(0, min(h, remaining)))
                 nodeRects[node.id] = rect
 
                 let shortLbl = node.label.count > 24 ? String(node.label.prefix(21)) + "..." : node.label

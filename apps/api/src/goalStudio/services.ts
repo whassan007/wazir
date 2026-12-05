@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { wazirVersion } from '../version.js';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { ComputerRegistry, ModelRegistry, RuntimeRegistry } from '@wazir/core';
@@ -122,7 +123,7 @@ function ensureDefaultFleetModels(
       id: 'ollama-local',
       type: 'ollama',
       name: 'Ollama Local',
-      version: '0.5.0',
+      version: wazirVersion(),
       computerId: 'local',
       capabilities: defaultCaps,
     });

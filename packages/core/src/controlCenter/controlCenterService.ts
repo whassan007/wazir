@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { sanitizeUntrustedOutput } from '@wazir/shared';
+import { validateFleetEndpointUrl } from './fleetSecurityGuard.js';
 import {
   ControlCenterStore,
   type ControlCenterEndpointRecord,
@@ -218,7 +220,8 @@ export class ControlCenterService {
 
     this.store.appendEvent('run.created', { run }, runId, correlationId);
 
-    const baseUrl = targetEndpoint.url.replace(/\/+$/, '');
+    const safeUrl = validateFleetEndpointUrl(targetEndpoint.url);
+    const baseUrl = safeUrl.toString().replace(/\/+$/, '');
     const chatUrl = baseUrl.endsWith('/v1') ? `${baseUrl}/chat/completions` : `${baseUrl}/v1/chat/completions`;
     const startedMs = Date.now();
 
@@ -245,7 +248,7 @@ export class ControlCenterService {
         choices?: Array<{ message?: { content?: string } }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
-      const output = String(data.choices?.[0]?.message?.content ?? '').trim();
+      const output = sanitizeUntrustedOutput(String(data.choices?.[0]?.message?.content ?? '').trim());
       if (!output) {
         throw new Error('Inference endpoint returned empty response content.');
       }
@@ -315,12 +318,26 @@ export class ControlCenterService {
       return completed;
     } catch (error) {
       const finishedAt = new Date().toISOString();
-      const message = error instanceof Error ? error.message : String(error);
+      const message = sanitizeUntrustedOutput(error instanceof Error ? error.message : String(error));
+      const durationMs = Date.now() - startedMs;
       this.store.updateRun(runId, {
         status: 'failed',
         error: message,
-        duration_ms: Date.now() - startedMs,
+        duration_ms: durationMs,
         updated_at: finishedAt,
+      });
+      this.store.upsertPerformance({
+        id: `perf-${runId}`,
+        run_id: runId,
+        machine_id: targetEndpoint.machine_id,
+        model_id: modelId,
+        runtime: targetEndpoint.runtime,
+        workload: 'inference',
+        duration_ms: durationMs,
+        cost_usd: 0,
+        passed: 0,
+        cold_start: 0,
+        created_at: finishedAt,
       });
       this.store.upsertRunStage({
         id: `${runId}:dispatch`,

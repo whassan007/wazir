@@ -19,8 +19,10 @@ import path from 'node:path';
 
 const CRASH_EXIT_CODE = 1;
 
+import { resolveWazirHome } from '@wazir/shared';
+
 function crashLogDir(): string {
-  return path.join(os.homedir(), '.wazir', 'logs');
+  return path.join(resolveWazirHome(), 'logs');
 }
 
 /** Writes a full `util.inspect` dump of `error` to a timestamped, owner-only-readable log file. Returns its path, or undefined if writing failed (never throws). */

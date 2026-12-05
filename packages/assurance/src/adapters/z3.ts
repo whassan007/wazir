@@ -31,7 +31,9 @@ export function resolveZ3Python(config: Z3AdapterConfig = {}): string {
       directory = parent;
     }
   }
-  return '/Users/wael/Code/Wazir/tools/z3-venv/bin/python3';
+  const envPython = process.env.WAZIR_Z3_PYTHON?.trim();
+  if (envPython && existsSync(envPython)) return envPython;
+  return 'python3';
 }
 
 // SMT artifacts contain declarations only. Assertions come from the independently

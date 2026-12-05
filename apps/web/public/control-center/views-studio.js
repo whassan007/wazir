@@ -1,231 +1,192 @@
+function escHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[ch]));
+}
+
 export async function renderWorkflowStudioView(container, ctx) {
   container.innerHTML = `
-    <div class="workflow-studio">
-      <div class="prompt-bar">
-        <h2>Workflow Generator</h2>
-        <input type="text" id="objective-input" placeholder="Enter workflow objective...">
-        <select id="orchestrator-select">
+    <div class="chart-card workflow-studio">
+      <div class="prompt-bar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <h2 style="margin:0;width:100%;">Workflow Studio</h2>
+        <input type="text" id="objective-input" style="flex:1;min-width:220px;padding:8px;" placeholder="Enter workflow objective...">
+        <select id="orchestrator-select" class="btn">
           <option value="gemini">Gemini</option>
           <option value="deepseek_meta_harness">DeepSeek Meta Harness</option>
           <option value="local">Local</option>
         </select>
-        <select id="pattern-select">
-          <!-- Options will be populated dynamically -->
-        </select>
-        <button id="generate-btn">Generate Pipeline</button>
+        <select id="pattern-select" class="btn"></select>
+        <button id="generate-btn" class="btn btn-primary" type="button">Generate Pipeline</button>
       </div>
-      
-      <div class="pipeline-svg-container">
-        <h2>Water Pipeline Flow</h2>
-        <svg width="800" height="400" id="pipeline-svg">
-          <!-- SVG elements will be drawn here -->
-        </svg>
+
+      <div id="studio-status" style="margin-top:10px;font-size:12px;color:var(--text-secondary);"></div>
+
+      <div class="pipeline-svg-container" style="margin-top:12px;">
+        <h3>Pipeline Flow</h3>
+        <svg viewBox="0 0 820 260" style="width:100%;height:260px;background:var(--bg-canvas);border-radius:8px;" id="pipeline-svg"></svg>
       </div>
-      
-      <div class="template-section">
-        <h2>Template Management</h2>
-        <select id="template-select">
+
+      <div class="template-section" style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <select id="template-select" class="btn">
           <option value="">Select a template...</option>
         </select>
-        <button id="validate-dag-btn">Validate DAG</button>
+        <button id="validate-dag-btn" class="btn" type="button">Validate DAG</button>
       </div>
     </div>
   `;
 
-  // Populate pattern select
+  const statusEl = container.querySelector('#studio-status');
   const patternSelect = container.querySelector('#pattern-select');
-  const patterns = [
-    'Pattern 1: Basic Flow',
-    'Pattern 2: Conditional Routing',
-    'Pattern 3: Parallel Processing',
-    'Pattern 4: Error Handling',
-    'Pattern 5: Data Transformation',
-    'Pattern 6: Aggregation',
-    'Pattern 7: Filtering',
-    'Pattern 8: Scheduling',
-    'Pattern 9: Monitoring',
-    'Pattern 10: Notification'
-  ];
-  
-  patterns.forEach(pattern => {
-    const option = document.createElement('option');
-    option.value = pattern;
-    option.textContent = pattern;
-    patternSelect.appendChild(option);
-  });
-
-  // Populate template select
   const templateSelect = container.querySelector('#template-select');
+  const svgEl = container.querySelector('#pipeline-svg');
+
+  let currentGraph = {
+    nodes: [
+      { id: 'reservoir_in', kind: 'reservoir_in', label: 'Objective Reservoir' },
+      { id: 'pump_orch', kind: 'pump', label: 'Orchestrator' },
+      { id: 'manifold_split', kind: 'manifold', label: 'Task Manifold' },
+      { id: 'filter_qa', kind: 'filter_gate', label: 'Verification Gate' },
+      { id: 'reservoir_out', kind: 'reservoir_out', label: 'Verified Output' },
+    ],
+    edges: [
+      { source: 'reservoir_in', target: 'pump_orch' },
+      { source: 'pump_orch', target: 'manifold_split' },
+      { source: 'manifold_split', target: 'filter_qa' },
+      { source: 'filter_qa', target: 'reservoir_out' },
+    ],
+  };
+
+  let templatesList = [];
+
   try {
-    const response = await fetch('/api/v1/control-center/studio/templates');
-    const templates = await response.json();
-    
-    templates.forEach(template => {
-      const option = document.createElement('option');
-      option.value = template.id;
-      option.textContent = template.name;
-      templateSelect.appendChild(option);
+    const [patResp, tmplResp] = await Promise.all([
+      ctx.api('/api/v1/control-center/patterns'),
+      ctx.api('/api/v1/control-center/studio/templates'),
+    ]);
+    const patterns = patResp?.patterns || [];
+    patterns.forEach((p) => {
+      const opt = document.createElement('option');
+      opt.value = p.id || p.name;
+      opt.textContent = p.name || p.id;
+      patternSelect.appendChild(opt);
     });
-  } catch (error) {
-    console.error('Failed to load templates:', error);
+    templatesList = tmplResp?.templates || [];
+    templatesList.forEach((t) => {
+      const opt = document.createElement('option');
+      opt.value = t.id;
+      opt.textContent = t.name;
+      templateSelect.appendChild(opt);
+    });
+  } catch (err) {
+    statusEl.innerHTML = `<span style="color:var(--accent-red);">Failed to load studio metadata: ${escHtml(err?.message || err)}</span>`;
   }
 
-  // Generate Pipeline button handler
+  templateSelect.addEventListener('change', () => {
+    const tmpl = templatesList.find((t) => t.id === templateSelect.value);
+    if (tmpl) {
+      currentGraph = { nodes: tmpl.nodes || [], edges: tmpl.edges || [] };
+      renderPipelineSVG(svgEl, currentGraph, ctx);
+      statusEl.textContent = `Loaded template: ${tmpl.name}`;
+    }
+  });
+
   container.querySelector('#generate-btn').addEventListener('click', async () => {
-    const objective = container.querySelector('#objective-input').value;
+    const objective = container.querySelector('#objective-input').value.trim();
     const orchestrator = container.querySelector('#orchestrator-select').value;
-    const pattern = container.querySelector('#pattern-select').value;
-    
+    const pattern = patternSelect.value;
+
     if (!objective) {
-      alert('Please enter a workflow objective');
+      statusEl.innerHTML = `<span style="color:var(--accent-orange);">Please enter a workflow objective.</span>`;
       return;
     }
-    
+
     try {
-      const response = await fetch('/api/v1/control-center/studio/generate', {
+      const result = await ctx.api('/api/v1/control-center/studio/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ objective, orchestrator, pattern })
+        body: JSON.stringify({ objective, orchestrator, pattern }),
       });
-      
-      if (response.ok) {
-        const result = await response.json();
-        console.log('Pipeline generated:', result);
-        // Handle success - maybe refresh pipeline view or show notification
-      } else {
-        throw new Error(`Failed to generate pipeline: ${response.status}`);
-      }
-    } catch (error) {
-      console.error('Error generating pipeline:', error);
-      alert('Failed to generate pipeline');
+      currentGraph = { nodes: result.nodes || [], edges: result.edges || [] };
+      renderPipelineSVG(svgEl, currentGraph, ctx);
+      statusEl.innerHTML = `<span style="color:var(--accent-green);">${escHtml(result.rationale || 'Pipeline generated.')}</span>`;
+    } catch (err) {
+      statusEl.innerHTML = `<span style="color:var(--accent-red);">Failed to generate pipeline: ${escHtml(err?.message || err)}</span>`;
     }
   });
 
-  // Validate DAG button handler
   container.querySelector('#validate-dag-btn').addEventListener('click', async () => {
-    const selectedTemplate = container.querySelector('#template-select').value;
-    
-    if (!selectedTemplate) {
-      alert('Please select a template first');
-      return;
-    }
-    
     try {
-      const response = await fetch('/api/v1/control-center/studio/validate', {
+      const result = await ctx.api('/api/v1/control-center/studio/validate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ templateId: selectedTemplate })
+        body: JSON.stringify(currentGraph),
       });
-      
-      if (response.ok) {
-        const result = await response.json();
-        console.log('DAG validation result:', result);
-        alert(`Validation passed: ${result.message || 'No issues found'}`);
+      if (result.valid) {
+        statusEl.innerHTML = `<span style="color:var(--accent-green);">DAG valid (${escHtml(result.nodeCount)} nodes, ${escHtml(result.edgeCount)} edges).</span>`;
       } else {
-        const error = await response.json();
-        alert(`Validation failed: ${error.message || 'Unknown error'}`);
+        statusEl.innerHTML = `<span style="color:var(--accent-red);">DAG invalid: ${escHtml((result.errors || []).join('; '))}</span>`;
       }
-    } catch (error) {
-      console.error('Error validating DAG:', error);
-      alert('Failed to validate DAG');
+    } catch (err) {
+      statusEl.innerHTML = `<span style="color:var(--accent-red);">Failed to validate DAG: ${escHtml(err?.message || err)}</span>`;
     }
   });
 
-  // Render pipeline SVG
-  renderPipelineSVG(container.querySelector('#pipeline-svg'));
+  renderPipelineSVG(svgEl, currentGraph, ctx);
 }
 
-function renderPipelineSVG(svgElement) {
-  const width = svgElement.getAttribute('width');
-  const height = svgElement.getAttribute('height');
-  
-  // Clear existing content
+function renderPipelineSVG(svgElement, graph, ctx) {
   svgElement.innerHTML = '';
-  
-  // Define pipeline components
-  const components = [
-    { id: 'reservoir_in', x: 50, y: 200, label: 'Reservoir In' },
-    { id: 'pump', x: 150, y: 200, label: 'Pump' },
-    { id: 'manifold', x: 250, y: 200, label: 'Manifold' },
-    { id: 'plant', x: 350, y: 200, label: 'Plant' },
-    { id: 'filter_gate', x: 450, y: 200, label: 'Filter Gate' },
-    { id: 'reservoir_out', x: 550, y: 200, label: 'Reservoir Out' }
-  ];
-  
-  // Draw connections
-  const connections = [
-    { from: 'reservoir_in', to: 'pump' },
-    { from: 'pump', to: 'manifold' },
-    { from: 'manifold', to: 'plant' },
-    { from: 'plant', to: 'filter_gate' },
-    { from: 'filter_gate', to: 'reservoir_out' }
-  ];
-  
-  // Draw connections
-  connections.forEach(conn => {
-    const fromComp = components.find(c => c.id === conn.from);
-    const toComp = components.find(c => c.id === conn.to);
-    
+  const nodes = graph?.nodes || [];
+  const edges = graph?.edges || [];
+  if (nodes.length === 0) return;
+
+  const spacing = Math.max(120, 740 / Math.max(1, nodes.length));
+  const coords = new Map();
+  nodes.forEach((n, idx) => {
+    coords.set(n.id, { x: 40 + idx * spacing, y: 110 });
+  });
+
+  edges.forEach((edge) => {
+    const src = coords.get(edge.source);
+    const dst = coords.get(edge.target);
+    if (!src || !dst) return;
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    line.setAttribute('x1', fromComp.x + 50);
-    line.setAttribute('y1', fromComp.y);
-    line.setAttribute('x2', toComp.x);
-    line.setAttribute('y2', toComp.y);
-    line.setAttribute('stroke', '#333');
+    line.setAttribute('x1', String(src.x + 100));
+    line.setAttribute('y1', String(src.y + 20));
+    line.setAttribute('x2', String(dst.x));
+    line.setAttribute('y2', String(dst.y + 20));
+    line.setAttribute('stroke', '#64748b');
     line.setAttribute('stroke-width', '2');
-    line.setAttribute('marker-end', 'url(#arrowhead)');
-    
     svgElement.appendChild(line);
   });
-  
-  // Draw components
-  components.forEach(comp => {
+
+  nodes.forEach((node) => {
+    const pos = coords.get(node.id);
     const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-    g.setAttribute('transform', `translate(${comp.x}, ${comp.y})`);
-    
+    g.setAttribute('transform', `translate(${pos.x}, ${pos.y})`);
+    g.style.cursor = 'pointer';
+
     const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
     rect.setAttribute('width', '100');
     rect.setAttribute('height', '40');
-    rect.setAttribute('fill', '#4a90e2');
-    rect.setAttribute('stroke', '#333');
-    rect.setAttribute('stroke-width', '1');
-    rect.setAttribute('rx', '5');
-    
+    rect.setAttribute('fill', '#2563eb');
+    rect.setAttribute('rx', '6');
+
     const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
     text.setAttribute('x', '50');
-    text.setAttribute('y', '25');
+    text.setAttribute('y', '24');
     text.setAttribute('text-anchor', 'middle');
     text.setAttribute('fill', 'white');
-    text.setAttribute('font-family', 'Arial');
-    text.setAttribute('font-size', '12');
-    text.textContent = comp.label;
-    
-    g.appendChild(rect);
-    g.appendChild(text);
-    
-    // Add click handler for inspection
-    g.addEventListener('click', () => {
-      alert(`Inspecting: ${comp.label}\nID: ${comp.id}`);
-    });
-    
+    text.setAttribute('font-size', '11');
+    const lbl = String(node.label || node.id);
+    text.textContent = lbl.length > 14 ? `${lbl.slice(0, 12)}..` : lbl;
+
+    g.append(rect, text);
+    g.addEventListener('click', () => ctx.setInspector(node.label || node.id, node));
     svgElement.appendChild(g);
   });
-  
-  // Add arrowhead marker definition
-  const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
-  const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
-  marker.setAttribute('id', 'arrowhead');
-  marker.setAttribute('markerWidth', '10');
-  marker.setAttribute('markerHeight', '7');
-  marker.setAttribute('refX', '0');
-  marker.setAttribute('refY', '3.5');
-  marker.setAttribute('orient', 'auto');
-  
-  const polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
-  polygon.setAttribute('points', '0 0, 10 3.5, 0 7');
-  polygon.setAttribute('fill', '#333');
-  
-  marker.appendChild(polygon);
-  defs.appendChild(marker);
-  svgElement.appendChild(defs);
 }

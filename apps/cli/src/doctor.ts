@@ -493,16 +493,29 @@ function checkLocalContextWindow(engine: RookEngine): DoctorCheck {
       };
     }
     const MIN_RECOMMENDED_CTX = 16_384;
-    const undersized = localModels.filter(
-      (m) => typeof m.contextMax === 'number' && m.contextMax > 0 && m.contextMax < MIN_RECOMMENDED_CTX,
-    );
+    const instances = engine.models?.listInstances?.() ?? [];
+    const instanceByModel = new Map<string, number>();
+    for (const inst of instances) {
+      if (typeof inst.contextTokens === 'number' && inst.contextTokens > 0) {
+        const prev = instanceByModel.get(inst.modelId);
+        if (prev === undefined || inst.contextTokens < prev) {
+          instanceByModel.set(inst.modelId, inst.contextTokens);
+        }
+      }
+    }
+    const undersized = localModels
+      .map((m) => {
+        const effective = instanceByModel.get(m.id) ?? m.configuredContext ?? m.contextMax;
+        return { model: m, effective, advertised: m.contextMax };
+      })
+      .filter((entry) => typeof entry.effective === 'number' && entry.effective > 0 && entry.effective < MIN_RECOMMENDED_CTX);
     if (undersized.length > 0) {
       return {
         name: 'local context window',
         status: 'WARN',
-        message: `${undersized.length} local model(s) below 16k context floor (risk of multi-tool truncation)`,
+        message: `${undersized.length} local model(s) below 16k effective context floor (risk of multi-tool truncation)`,
         details: [
-          ...undersized.map((m) => `${m.id} (${m.provider}): contextMax=${m.contextMax} (< ${MIN_RECOMMENDED_CTX})`),
+          ...undersized.map((u) => `${u.model.id} (${u.model.provider}): allocated=${u.effective}, advertised=${u.advertised ?? 'unknown'} (< ${MIN_RECOMMENDED_CTX})`),
           'Fix (Ollama): create a Modelfile with `PARAMETER num_ctx 32768` or set `OLLAMA_CONTEXT_LENGTH=32768`.',
           'Fix (LM Studio): set Context Length >= 32768 in model load settings.',
         ].join('\n'),

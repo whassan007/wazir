@@ -221,6 +221,8 @@ public struct AnalystAnswerDTO: Codable, Sendable {
     public let recommendedAction: String?
     public let remediationSteps: [String]?
     public let targetWorkspace: String?
+    public let actionCategory: String?
+    public let proposedRemediationPlan: RemediationPlanDTO?
     public let generatedAt: String
 }
 

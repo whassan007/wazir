@@ -66,6 +66,10 @@ function isSuccess(status?: string | null): boolean {
   return ['succeeded', 'completed', 'ok', 'passed'].includes((status || '').toLowerCase());
 }
 
+function isFailure(status?: string | null): boolean {
+  return ['failed', 'error', 'timeout', 'cancelled'].includes((status || '').toLowerCase());
+}
+
 export class AiAnalystService {
   constructor(private readonly store: ControlCenterStore) {}
 
@@ -150,7 +154,7 @@ export class AiAnalystService {
     const q = question.toLowerCase();
     const mode = opts?.mode;
     const succeeded = runs.filter(r => isSuccess(r.status)).length;
-    const failed = runs.length - succeeded;
+    const failed = runs.filter(r => isFailure(r.status)).length;
     const totalTokens = runs.reduce((s, r) => s + (r.input_tokens ?? 0) + (r.output_tokens ?? 0), 0);
 
     let directAnswer = `Across ${runs.length} runs, ${succeeded} succeeded (${runs.length > 0 ? Math.round((succeeded / runs.length) * 100) : 0}%) consuming ${(totalTokens / 1000).toFixed(1)}K tokens.`;
@@ -171,14 +175,25 @@ export class AiAnalystService {
 
     if (isFailureIntent) {
       const diag = new FailureDiagnosticsService(this.store, identity).analyze(runs);
+      const logStats = this.store.getLlmLogStats();
       const topCauses = diag.rootCauses.slice(0, 4);
       const topCauseStr = topCauses.slice(0, 3).map(c => `${c.title} (${c.failureCount})`).join('; ');
-      directAnswer = `${diag.totalFailed} of ${diag.totalRuns} runs failed (${Math.round(diag.overallFailureRate * 100)}%), wasting ${(diag.totalWastedTokens / 1000).toFixed(1)}K tokens. Top causes: ${topCauseStr || 'none recorded'}.`;
-      claims = topCauses.map(c => ({
-        text: `${c.title}: ${c.failureCount} failures (${(c.wastedTokens / 1000).toFixed(1)}K wasted tok)`,
-        classification: 'measured_result' as ClaimClassification,
-        evidenceCount: c.failureCount,
-      }));
+      const logErrNote = logStats.recentErrors.length > 0
+        ? ` Plus ${logStats.recentErrors.length} recent LLM server log error(s) across ${Object.keys(logStats.byMachine).length} machine(s).`
+        : '';
+      directAnswer = `${diag.totalFailed} of ${diag.totalRuns} runs failed (${Math.round(diag.overallFailureRate * 100)}%), wasting ${(diag.totalWastedTokens / 1000).toFixed(1)}K tokens. Top causes: ${topCauseStr || 'none recorded'}.${logErrNote}`;
+      claims = [
+        ...topCauses.map(c => ({
+          text: `${c.title}: ${c.failureCount} failures (${(c.wastedTokens / 1000).toFixed(1)}K wasted tok)`,
+          classification: 'measured_result' as ClaimClassification,
+          evidenceCount: c.failureCount,
+        })),
+        ...(logStats.recentErrors.slice(0, 2).map(e => ({
+          text: `[${e.machine_id}/${e.runtime}] ${e.message.slice(0, 100)}`,
+          classification: 'observed_fact' as ClaimClassification,
+          evidenceCount: 1,
+        }))),
+      ];
       remediationSteps = [
         ...topCauses.slice(0, 3).map(c => c.recommendedFixes[0]).filter((s): s is string => Boolean(s)),
         ...diag.hotspots.slice(0, 2).map(h => h.suggestedAction),

@@ -51,7 +51,7 @@ export class AdaptiveOptimizerService {
     for (const [modelId, modelRecords] of Object.entries(modelGroups)) {
       if (modelRecords.length < 2) continue;
 
-      const avgInputTokens = modelRecords.reduce((sum, r) => sum + r.input_tokens, 0) / modelRecords.length;
+      const avgInputTokens = modelRecords.reduce((sum, r) => sum + (r.input_tokens ?? 0), 0) / modelRecords.length;
       const passRate = modelRecords.filter(r => r.passed).length / modelRecords.length;
 
       if (avgInputTokens > 8000 && passRate < 0.8) {
@@ -69,8 +69,8 @@ export class AdaptiveOptimizerService {
             chunkingStrategy: 'token-based'
           },
           evidenceCount: modelRecords.length,
-          estimatedImprovement: '~30% faster execution, ~20% lower token cost',
-          confidence: 0.85,
+          estimatedImprovement: 'Hypothesis: context compaction may reduce overflow; requires verification',
+          confidence: Math.min(0.85, Number((modelRecords.length / (modelRecords.length + 10)).toFixed(2))),
           risks: ['Potential loss of context information', 'Model accuracy degradation'],
           rollbackProcedure: 'Revert to original context size and disable chunking'
         });
@@ -81,25 +81,28 @@ export class AdaptiveOptimizerService {
   }
 
   private static detectSlowEndpoints(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
-    const endpointGroups = records.reduce((acc, record) => {
-      const key = `${record.machine_id}:${record.model_id}`;
-      if (!acc[key]) acc[key] = [];
-      acc[key].push(record);
-      return acc;
-    }, {} as Record<string, PerformanceHistoryRecord[]>);
+    const endpointGroups = new Map<string, { machineId: string; modelId: string; records: PerformanceHistoryRecord[] }>();
+    for (const record of records) {
+      const key = `${record.machine_id}\0${record.model_id}`;
+      let group = endpointGroups.get(key);
+      if (!group) {
+        group = { machineId: record.machine_id, modelId: record.model_id, records: [] };
+        endpointGroups.set(key, group);
+      }
+      group.records.push(record);
+    }
 
     const recommendations: OptimizationRecommendation[] = [];
 
-    for (const [key, endpointRecords] of Object.entries(endpointGroups)) {
+    for (const { machineId, modelId, records: endpointRecords } of endpointGroups.values()) {
       if (endpointRecords.length < 2) continue;
 
-      const avgDuration = endpointRecords.reduce((sum, r) => sum + r.duration_ms, 0) / endpointRecords.length;
-      const avgTTFT = endpointRecords.reduce((sum, r) => sum + r.ttft_ms, 0) / endpointRecords.length;
+      const avgDuration = endpointRecords.reduce((sum, r) => sum + (r.duration_ms ?? 0), 0) / endpointRecords.length;
+      const avgTTFT = endpointRecords.reduce((sum, r) => sum + (r.ttft_ms ?? 0), 0) / endpointRecords.length;
 
       if (avgDuration > 15000 || avgTTFT > 3000) {
-        const [machineId, modelId] = key.split(':');
         recommendations.push({
-          id: `endpoint-${key}`,
+          id: `endpoint-${machineId}:${modelId}`,
           category: 'endpoint',
           title: 'Endpoint Performance Bottleneck Detected',
           currentConfig: { 
@@ -113,8 +116,8 @@ export class AdaptiveOptimizerService {
             endpointPriority: 'local-first'
           },
           evidenceCount: endpointRecords.length,
-          estimatedImprovement: '~40–60% latency reduction and higher reliability',
-          confidence: 0.9,
+          estimatedImprovement: 'Experiment required: measure network RTT, queue wait, prefill, and generation separately',
+          confidence: Math.min(0.85, Number((endpointRecords.length / (endpointRecords.length + 10)).toFixed(2))),
           risks: ['Potential routing complexity', 'Increased local load'],
           rollbackProcedure: 'Revert to original routing strategy and disable local priority'
         });
@@ -125,26 +128,30 @@ export class AdaptiveOptimizerService {
   }
 
   private static detectHighFailureRates(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
-    const endpointGroups = records.reduce((acc, record) => {
-      const key = `${record.machine_id}:${record.model_id}`;
-      if (!acc[key]) acc[key] = [];
-      acc[key].push(record);
-      return acc;
-    }, {} as Record<string, PerformanceHistoryRecord[]>);
+    const endpointGroups = new Map<string, { machineId: string; modelId: string; records: PerformanceHistoryRecord[] }>();
+    for (const record of records) {
+      const key = `${record.machine_id}\0${record.model_id}`;
+      let group = endpointGroups.get(key);
+      if (!group) {
+        group = { machineId: record.machine_id, modelId: record.model_id, records: [] };
+        endpointGroups.set(key, group);
+      }
+      group.records.push(record);
+    }
 
     const recommendations: OptimizationRecommendation[] = [];
 
-    for (const [key, endpointRecords] of Object.entries(endpointGroups)) {
-      if (endpointRecords.length < 3) continue;
+    for (const { machineId, modelId, records: endpointRecords } of endpointGroups.values()) {
+      // Do not recommend circuit breakers for unknown machines or small samples
+      if (machineId === 'unknown' || endpointRecords.length < 5) continue;
 
       const failureRate = endpointRecords.filter(r => !r.passed).length / endpointRecords.length;
 
       if (failureRate > 0.25) {
-        const [machineId, modelId] = key.split(':');
         recommendations.push({
-          id: `failure-${key}`,
+          id: `failure-${machineId}:${modelId}`,
           category: 'failure',
-          title: 'High Failure Rate Detected - Circuit Breaker Recommended',
+          title: 'Elevated Failure Rate Detected - Diagnostic & Bounded Failover Review',
           currentConfig: { 
             machineId, 
             modelId,
@@ -152,12 +159,12 @@ export class AdaptiveOptimizerService {
             totalSamples: endpointRecords.length
           },
           proposedConfig: { 
-            circuitBreakerEnabled: true,
-            fallbackStrategy: 'load-balanced'
+            diagnosticRequired: true,
+            boundedCircuitBreakerForConnectivityOnly: true
           },
           evidenceCount: endpointRecords.length,
-          estimatedImprovement: '~70% higher reliability, ~30% faster recovery',
-          confidence: 0.88,
+          estimatedImprovement: 'Experiment required: isolate connectivity vs code/test failures before enabling failover',
+          confidence: Math.min(0.85, Number((endpointRecords.length / (endpointRecords.length + 10)).toFixed(2))),
           risks: ['Potential service unavailability', 'Increased latency during fallback'],
           rollbackProcedure: 'Disable circuit breaker and revert to normal routing'
         });
@@ -168,8 +175,8 @@ export class AdaptiveOptimizerService {
   }
 
   private static detectUnnecessaryHostedSpend(records: PerformanceHistoryRecord[]): OptimizationRecommendation[] {
-    const totalCost = records.reduce((sum, r) => sum + r.cost_usd, 0);
-    const localRecords = records.filter(r => r.cost_usd === 0);
+    const totalCost = records.reduce((sum, r) => sum + (r.cost_usd ?? 0), 0);
+    const localRecords = records.filter(r => (r.cost_usd ?? 0) === 0);
 
     if (totalCost > 0 && localRecords.length > 0) {
       return [{
@@ -185,8 +192,8 @@ export class AdaptiveOptimizerService {
           costOptimization: true
         },
         evidenceCount: records.length,
-        estimatedImprovement: '~50% hosted cost reduction via local routing',
-        confidence: 0.92,
+        estimatedImprovement: 'Experiment required: compare local vs hosted cost per verified outcome',
+        confidence: Math.min(0.85, Number((records.length / (records.length + 10)).toFixed(2))),
         risks: ['Potential performance degradation', 'Resource allocation issues'],
         rollbackProcedure: 'Revert to original workload distribution strategy'
       }];
@@ -233,8 +240,8 @@ export class AdaptiveOptimizerService {
           workloadRedistribution: true
         },
         evidenceCount: totalRuns,
-        estimatedImprovement: '~40% throughput gain across idle local nodes',
-        confidence: 0.87,
+        estimatedImprovement: 'Experiment required: measure throughput after bounded workload rebalancing',
+        confidence: Math.min(0.85, Number((totalRuns / (totalRuns + 10)).toFixed(2))),
         risks: ['Potential migration complexity', 'Temporary performance impact'],
         rollbackProcedure: 'Revert to original workload distribution and disable rebalancing'
       }];

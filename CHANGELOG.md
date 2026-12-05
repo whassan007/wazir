@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.7.3 — 2026-12-04
+
+**Release**: `v0.7.3`
+**Theme**: Autonomous Remediation Engine, Fleet Hardening & Ops, Critical & All-Issues One-Shot Copy Export
+
+- **Autonomous Remediation Engine & Optimization Command Center (`remediationEngineService.ts`, `remediationTypes.ts`, `OptimizationLabView.swift`, `views-observatories.js`)**:
+  - Implemented a durable 20-state remediation lifecycle with typed `ExecutableOperation`s, preflight checks, explicit approval gates, `execFile`/`spawn` execution (`shell: false`), independent verification, baseline-to-verified comparison, rollback, and SQLite-backed `ConfigRegistryService`.
+- **API Contracts, Dynamic Paths & Command Safety (`apiContracts.ts`, `commandBuilder.ts`, `runtimePaths.ts`, `compatibilityService.ts`, `controlCenterCommands.ts`)**:
+  - Added shared versioned envelope validation eliminating `data2.map is not a function` on `wa endpoints list` and `wa runs list`, portable comment-free POSIX/PowerShell command previews, dynamic toolchain/path resolution, and component version compatibility diagnostics.
+- **Failure Diagnostics, Routing, Memory & Context Intelligence (`typecheckPreflightAndRepair.ts`, `testFailureDiagnosticsService.ts`, `gateContextPackager.ts`, `patchRecovery.ts`, `failureTaxonomy.ts`, `endpointCircuitBreaker.ts`, `endpointBottleneckService.ts`, `deploymentEffectivenessService.ts`, `hardwareDiscovery.ts`, `healthDiagnostics.ts`)**:
+  - Repaired all 6 failure categories with project-aware TypeScript preflight, Playwright/Vitest failure classification, structured gate diagnostics, version-aware patch recovery, 15-class runtime failure taxonomy, scoped circuit breakers, and accurate macOS unified memory & context-window preflight.
+- **Fleet Hardening, Multi-Machine LLM Logs & Remote Model/Server Currency (`fleetSecurityGuard.ts`, `fleetLogCollectorService.ts`, `fleetCurrencyService.ts`, `remoteModelManagerService.ts`, `FleetOpsAndCurrencyViews.swift`, `views-fleet-ops.js`)**:
+  - Added multi-machine LLM log collection, outdated model/server detection, and remote model pull/remove/upgrade/suggest operations.
+- **One-Shot Export & Critical Issues Copy Controls (`CriticalIssuesExporter.swift`, `critical-export.js`, `OptimizationLabView.swift`, `OverviewDashboardView.swift`, `views-observatories.js`)**:
+  - Added **Copy Critical Issues** (Text / CSV / JSON) and a one-click **Copy All Issues & Recommendations** plain-text button on the Optimization tab in both the macOS app and Web Control Center.
+
 ## v0.7.2 — 2026-12-03
 
 **Release**: `v0.7.2`

@@ -32,7 +32,7 @@ export function resolveAuthoritativePackageVersion(): string {
       // try next candidate
     }
   }
-  return '0.7.2';
+  return '0.7.3';
 }
 
 export interface BuildInfo {

@@ -1505,3 +1505,110 @@ export async function discoverAuthorizedSshHost(spec: AuthorizedSshHostSpec): Pr
     detectedDaemons,
   };
 }
+
+export type DarwinMemoryPressureLevel = 'NORMAL' | 'WARN' | 'HIGH' | 'CRITICAL' | 'UNKNOWN';
+
+export interface DarwinMemoryBreakdown {
+  physicalMemoryBytes: number;
+  unifiedMemory: boolean;
+  freePagesBytes: number;
+  activePagesBytes: number;
+  inactivePagesBytes: number;
+  speculativePagesBytes: number;
+  purgeablePagesBytes: number;
+  wiredPagesBytes: number;
+  compressedPagesBytes: number;
+  swapUsedBytes: number;
+  memoryPressureFreePercent: number | null;
+  memoryPressureLevel: DarwinMemoryPressureLevel;
+  effectiveAvailableBytes: number;
+}
+
+function parseSwapSizeToBytes(value: string, unit: string): number {
+  const num = Number.parseFloat(value);
+  if (!Number.isFinite(num)) return 0;
+  switch (unit.toUpperCase()) {
+    case 'G':
+      return Math.round(num * 1024 * 1024 * 1024);
+    case 'M':
+      return Math.round(num * 1024 * 1024);
+    case 'K':
+      return Math.round(num * 1024);
+    default:
+      return Math.round(num);
+  }
+}
+
+export function collectDarwinMemoryBreakdown(
+  execRunner: (command: string, timeoutMs?: number) => string = (cmd, timeoutMs = 2000) =>
+    execSync(cmd, { encoding: 'utf8', timeout: timeoutMs })
+): DarwinMemoryBreakdown {
+  const safeExec = (cmd: string): string => {
+    try {
+      return execRunner(cmd, 2000);
+    } catch {
+      return '';
+    }
+  };
+
+  const memsizeRaw = safeExec('sysctl -n hw.memsize').trim();
+  const physicalMemoryBytes = Number.parseInt(memsizeRaw, 10) || os.totalmem();
+  const unifiedMemory = os.arch() === 'arm64';
+
+  const vmStatOut = safeExec('vm_stat');
+  const pageSizeMatch = vmStatOut.match(/page size of (\d+) bytes/i);
+  const pageSize = pageSizeMatch ? Number.parseInt(pageSizeMatch[1], 10) : 16384;
+
+  const parsePages = (label: string): number => {
+    const match = vmStatOut.match(new RegExp(`${label}:\\s+(\\d+)\\.?`, 'i'));
+    return match ? Number.parseInt(match[1], 10) * pageSize : 0;
+  };
+
+  const freePagesBytes = parsePages('Pages free');
+  const activePagesBytes = parsePages('Pages active');
+  const inactivePagesBytes = parsePages('Pages inactive');
+  const speculativePagesBytes = parsePages('Pages speculative');
+  const purgeablePagesBytes = parsePages('Pages purgeable');
+  const wiredPagesBytes = parsePages('Pages wired down');
+  const compressedPagesBytes = parsePages('Pages occupied by compressor');
+
+  const swapOut = safeExec('sysctl vm.swapusage');
+  const swapMatch = swapOut.match(/used\s*=\s*([\d.]+)([KMG]?)/i);
+  const swapUsedBytes = swapMatch ? parseSwapSizeToBytes(swapMatch[1], swapMatch[2] || 'M') : 0;
+
+  const pressureOut = safeExec('memory_pressure -Q');
+  const pressureMatch = pressureOut.match(/System-wide memory free percentage:\s*(\d+)%/i);
+  const memoryPressureFreePercent = pressureMatch ? Number.parseInt(pressureMatch[1], 10) : null;
+
+  let memoryPressureLevel: DarwinMemoryPressureLevel = 'UNKNOWN';
+  if (memoryPressureFreePercent !== null) {
+    if (memoryPressureFreePercent <= 10) {
+      memoryPressureLevel = 'CRITICAL';
+    } else if (memoryPressureFreePercent <= 25) {
+      memoryPressureLevel = 'HIGH';
+    } else if (memoryPressureFreePercent <= 40) {
+      memoryPressureLevel = 'WARN';
+    } else {
+      memoryPressureLevel = 'NORMAL';
+    }
+  }
+
+  const effectiveAvailableBytes =
+    freePagesBytes + inactivePagesBytes + speculativePagesBytes + purgeablePagesBytes;
+
+  return {
+    physicalMemoryBytes,
+    unifiedMemory,
+    freePagesBytes,
+    activePagesBytes,
+    inactivePagesBytes,
+    speculativePagesBytes,
+    purgeablePagesBytes,
+    wiredPagesBytes,
+    compressedPagesBytes,
+    swapUsedBytes,
+    memoryPressureFreePercent,
+    memoryPressureLevel,
+    effectiveAvailableBytes,
+  };
+}

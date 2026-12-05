@@ -397,6 +397,10 @@ public actor ControlPlaneClient {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("wazir-control-center-macos", forHTTPHeaderField: "X-Wazir-Client-Name")
+        let clientVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        request.setValue(clientVersion, forHTTPHeaderField: "X-Wazir-Client-Version")
+        request.setValue("1.1.0", forHTTPHeaderField: "X-Wazir-Api-Schema")
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

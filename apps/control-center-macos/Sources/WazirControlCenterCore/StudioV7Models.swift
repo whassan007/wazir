@@ -441,6 +441,8 @@ public struct EndpointTestAllResponse: Codable, Sendable {
     public let healthy: Int
     public let offline: Int
     public let endpoints: [EndpointObservatoryEntryDTO]
+    public let byRuntime: [RuntimeCountDTO]?
+    public let lowestLatency: EndpointObservatoryEntryDTO?
 }
 
 public struct RunInvestigationItemDTO: Codable, Sendable, Identifiable {
@@ -495,6 +497,7 @@ public struct GoalOptimizationCandidateDTO: Codable, Sendable, Identifiable {
     public let id: String
     public let title: String
     public let category: String
+    public let severity: String?
     public let sampleSize: Int
     public let evidenceStatus: String
     public let baselineMetric: String
@@ -502,6 +505,9 @@ public struct GoalOptimizationCandidateDTO: Codable, Sendable, Identifiable {
     public let confidence: Double
     public let risks: [String]
     public let rollbackProcedure: String
+    public let fixSnippet: String?
+    public let canAutoFix: Bool?
+    public let workflow: WorkflowGenerationResponse?
     public let lifecycleState: String
 }
 
@@ -526,6 +532,7 @@ public struct OptimizationActionResponse: Codable, Sendable {
     public let id: String
     public let lifecycleState: String
     public let updatedAt: String
+    public let workflow: WorkflowGenerationResponse?
 }
 
 public struct BriefingIncidentDTO: Codable, Sendable, Identifiable {
@@ -654,9 +661,17 @@ extension ControlPlaneClient {
         return try await performRequest(url: url, method: "POST", body: body, requiresAuth: true, timeout: configuration.requestTimeout)
     }
 
-    public func applyOptimizationAction(id: String, action: String) async throws -> OptimizationActionResponse {
+    public func applyOptimizationAction(
+        id: String,
+        action: String,
+        title: String? = nil,
+        candidateAction: String? = nil
+    ) async throws -> OptimizationActionResponse {
         let url = try configuration.controlCenterURL(pathSegments: ["optimization", "action"])
-        let body = try encoder.encode(["id": id, "action": action])
+        var payload: [String: String] = ["id": id, "action": action]
+        if let title, !title.isEmpty { payload["title"] = title }
+        if let candidateAction, !candidateAction.isEmpty { payload["candidateAction"] = candidateAction }
+        let body = try encoder.encode(payload)
         return try await performRequest(url: url, method: "POST", body: body, requiresAuth: true, timeout: configuration.requestTimeout)
     }
 
@@ -665,4 +680,204 @@ extension ControlPlaneClient {
         let url = try configuration.controlCenterURL(pathSegments: ["analyst", "briefing"], queryItems: query)
         return try await performRequest(url: url, method: "GET", body: nil, requiresAuth: true, timeout: configuration.requestTimeout)
     }
+
+    public func fetchFleetLogs(machineId: String = "all", runtime: String = "all", level: String = "all", limit: Int = 200) async throws -> LlmLogsResponse {
+        let query = [
+            URLQueryItem(name: "machineId", value: machineId),
+            URLQueryItem(name: "runtime", value: runtime),
+            URLQueryItem(name: "level", value: level),
+            URLQueryItem(name: "limit", value: "\(limit)")
+        ]
+        let url = try configuration.controlCenterURL(pathSegments: ["fleet", "logs"], queryItems: query)
+        return try await performRequest(url: url, method: "GET", body: nil, requiresAuth: true, timeout: configuration.requestTimeout)
+    }
+
+    public func collectFleetLogs(includeRemote: Bool = true) async throws -> LlmLogCollectResponse {
+        let url = try configuration.controlCenterURL(pathSegments: ["fleet", "logs", "collect"])
+        let body = try encoder.encode(["includeRemote": includeRemote])
+        return try await performRequest(url: url, method: "POST", body: body, requiresAuth: true, timeout: 30)
+    }
+
+    public func fetchFleetCurrency(online: Bool = false) async throws -> FleetCurrencyResponse {
+        let query = [URLQueryItem(name: "online", value: online ? "1" : "0")]
+        let url = try configuration.controlCenterURL(pathSegments: ["fleet", "currency"], queryItems: query)
+        return try await performRequest(url: url, method: "GET", body: nil, requiresAuth: true, timeout: 20)
+    }
+
+    public func manageRemoteModel(
+        action: String,
+        machineId: String,
+        modelName: String,
+        targetModelName: String? = nil,
+        removeOld: Bool = false,
+        force: Bool = false
+    ) async throws -> RemoteOperationJobDTO {
+        let url = try configuration.controlCenterURL(pathSegments: ["fleet", "models", "manage"])
+        struct Body: Encodable {
+            let action: String
+            let machineId: String
+            let modelName: String
+            let targetModelName: String?
+            let removeOld: Bool
+            let force: Bool
+        }
+        let body = try encoder.encode(Body(action: action, machineId: machineId, modelName: modelName, targetModelName: targetModelName, removeOld: removeOld, force: force))
+        return try await performRequest(url: url, method: "POST", body: body, requiresAuth: true, timeout: configuration.requestTimeout)
+    }
+
+    public func upgradeRemoteServer(machineId: String, runtime: String, dryRun: Bool = true) async throws -> RemoteOperationJobDTO {
+        let url = try configuration.controlCenterURL(pathSegments: ["fleet", "server", "upgrade"])
+        struct Body: Encodable {
+            let machineId: String
+            let runtime: String
+            let dryRun: Bool
+        }
+        let body = try encoder.encode(Body(machineId: machineId, runtime: runtime, dryRun: dryRun))
+        return try await performRequest(url: url, method: "POST", body: body, requiresAuth: true, timeout: configuration.requestTimeout)
+    }
+
+    public func fetchFleetOperations() async throws -> FleetOperationsResponse {
+        let url = try configuration.controlCenterURL(pathSegments: ["fleet", "operations"])
+        return try await performRequest(url: url, method: "GET", body: nil, requiresAuth: true, timeout: configuration.requestTimeout)
+    }
+
+    public func pollFleetOperation(jobId: String) async throws -> RemoteOperationJobDTO {
+        let url = try configuration.controlCenterURL(pathSegments: ["fleet", "operations", jobId])
+        return try await performRequest(url: url, method: "GET", body: nil, requiresAuth: true, timeout: configuration.requestTimeout)
+    }
+}
+
+public struct LlmLogEntryDTO: Codable, Sendable, Identifiable {
+    public let id: String
+    public let machine_id: String
+    public let runtime: String
+    public let source_path: String
+    public let source_kind: String
+    public let level: String
+    public let timestamp: String
+    public let model_id: String?
+    public let http_status: Int?
+    public let latency_ms: Double?
+    public let tokens: Int?
+    public let tps: Double?
+    public let message: String
+    public let category: String?
+    public let ingested_at: String
+}
+
+public struct LlmLogStatsDTO: Codable, Sendable {
+    public let total: Int
+    public let byMachine: [String: Int]
+    public let byRuntime: [String: Int]
+    public let byLevel: [String: Int]
+    public let recentErrors: [LlmLogEntryDTO]
+}
+
+public struct LlmLogsResponse: Codable, Sendable {
+    public let logs: [LlmLogEntryDTO]
+    public let stats: LlmLogStatsDTO
+}
+
+public struct LlmLogCollectResponse: Codable, Sendable {
+    public let collectedAt: String
+    public let machinesScanned: Int
+    public let remoteMachinesAttempted: Int
+    public let remoteMachinesSucceeded: Int
+    public let ingestedCount: Int
+    public let stats: LlmLogStatsDTO
+}
+
+public struct ServerCurrencyDTO: Codable, Sendable, Identifiable {
+    public var id: String { endpointId }
+    public let endpointId: String
+    public let machineId: String
+    public let machineName: String
+    public let runtime: String
+    public let url: String
+    public let installedVersion: String?
+    public let latestVersion: String?
+    public let status: String
+    public let upgradeSupported: Bool
+    public let error: String?
+}
+
+public struct ModelCurrencyDTO: Codable, Sendable, Identifiable {
+    public let id: String
+    public let machineId: String
+    public let machineName: String
+    public let endpointId: String
+    public let runtime: String
+    public let modelName: String
+    public let status: String
+    public let reason: String
+    public let recommendedUpgrade: String?
+    public let successRate: Double?
+    public let attempts: Int?
+}
+
+public struct ModelSuggestionDTO: Codable, Sendable, Identifiable {
+    public let id: String
+    public let machineId: String
+    public let machineName: String
+    public let runtime: String
+    public let modelId: String
+    public let category: String
+    public let paramsB: Double
+    public let fitStatus: String
+    public let fitReason: String
+    public let rationale: String
+    public let priority: Int
+}
+
+public struct FleetCurrencySummaryDTO: Codable, Sendable {
+    public let totalServers: Int
+    public let outdatedServers: Int
+    public let totalModels: Int
+    public let outdatedModels: Int
+    public let underperformingModels: Int
+    public let suggestionsCount: Int
+}
+
+public struct FleetCurrencyResponse: Codable, Sendable {
+    public let checkedAt: String
+    public let onlineCheckUsed: Bool
+    public let summary: FleetCurrencySummaryDTO
+    public let servers: [ServerCurrencyDTO]
+    public let models: [ModelCurrencyDTO]
+    public let suggestions: [ModelSuggestionDTO]
+}
+
+public struct RemoteOperationJobDTO: Codable, Sendable, Identifiable {
+    public var id: String { jobId }
+    public let jobId: String
+    public let action: String
+    public let machineId: String
+    public let runtime: String
+    public let modelName: String?
+    public let targetModelName: String?
+    public let status: String
+    public let progressPct: Int
+    public let progressStatus: String
+    public let stdout: String
+    public let stderr: String
+    public let exitCode: Int?
+    public let dryRun: Bool?
+    public let commandPreview: String?
+}
+
+public struct FleetAuditEntryDTO: Codable, Sendable, Identifiable {
+    public let id: String
+    public let actor: String
+    public let action: String
+    public let target_machine: String
+    public let target_model: String?
+    public let runtime: String?
+    public let status: String
+    public let detail: String?
+    public let created_at: String
+}
+
+public struct FleetOperationsResponse: Codable, Sendable {
+    public let operations: [RemoteOperationJobDTO]
+    public let audit: [FleetAuditEntryDTO]
 }

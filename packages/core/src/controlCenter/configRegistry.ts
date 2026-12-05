@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 
+import type { ControlCenterStore } from './controlCenterStore.js';
+
 export interface ControlCenterConfigVersion {
   configId: string;
   version: number;
@@ -29,20 +31,66 @@ export class ConfigRegistryService {
   private versions: Map<string, ControlCenterConfigVersion[]> = new Map();
   private driftReports: Map<string, ConfigDriftReport> = new Map();
 
+  constructor(private readonly store?: ControlCenterStore) {}
+
   saveVersion(version: ControlCenterConfigVersion): ControlCenterConfigVersion {
     if (!this.versions.has(version.configId)) {
       this.versions.set(version.configId, []);
     }
     
     const configVersions = this.versions.get(version.configId)!;
-    configVersions.push(version);
+    const existingIdx = configVersions.findIndex((v) => v.version === version.version);
+    if (existingIdx >= 0) {
+      configVersions[existingIdx] = version;
+    } else {
+      configVersions.push(version);
+    }
     
     // Sort versions by version number
     configVersions.sort((a, b) => a.version - b.version);
+
+    this.store?.saveConfigVersion({
+      config_id: version.configId,
+      version: version.version,
+      parent_version: version.parentVersion ?? null,
+      project_id: version.projectId,
+      authority: version.authority,
+      pattern: version.pattern,
+      data_json: JSON.stringify(version.data ?? {}),
+      content_hash: version.contentHash,
+      status: version.status,
+      created_at: version.createdAt,
+    });
     return version;
   }
 
   listVersions(configId: string): ControlCenterConfigVersion[] {
+    if (this.store && !this.versions.has(configId)) {
+      const rows = this.store.listConfigVersions(configId);
+      if (rows.length > 0) {
+        this.versions.set(
+          configId,
+          rows.map((r) => ({
+            configId: r.config_id,
+            version: r.version,
+            parentVersion: r.parent_version ?? undefined,
+            projectId: r.project_id,
+            authority: r.authority,
+            pattern: r.pattern,
+            data: (() => {
+              try {
+                return JSON.parse(r.data_json) as Record<string, unknown>;
+              } catch {
+                return {};
+              }
+            })(),
+            contentHash: r.content_hash,
+            status: r.status as ControlCenterConfigVersion['status'],
+            createdAt: r.created_at,
+          })),
+        );
+      }
+    }
     return this.versions.get(configId) || [];
   }
 

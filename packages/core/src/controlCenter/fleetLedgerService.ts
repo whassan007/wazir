@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { resolveRepoRoot, resolveWazirHome, sanitizeUntrustedOutput } from '@wazir/shared';
 import type {
   ControlCenterRunRecord,
   ControlCenterStore,
@@ -24,16 +25,29 @@ export interface LedgerSyncSummary {
 export class FleetLedgerService {
   constructor(
     private readonly store: ControlCenterStore,
-    private readonly wazirHome: string = process.env.WAZIR_HOME || path.join(os.homedir(), '.wazir'),
+    private readonly wazirHome: string = resolveWazirHome(),
   ) {}
 
   discoverLedgerFiles(extraRoots: string[] = []): string[] {
     const files = new Set<string>();
-    const home = os.homedir();
+    const repoRoot = resolveRepoRoot();
 
-    const wazirTelemetry = path.join(home, 'Code/wazir/reports/control-center-build-telemetry.jsonl');
-    if (fs.existsSync(wazirTelemetry)) {
-      files.add(wazirTelemetry);
+    const wazirReportsDir = repoRoot ? path.join(repoRoot, 'reports') : null;
+    if (wazirReportsDir && fs.existsSync(wazirReportsDir)) {
+      try {
+        for (const entry of fs.readdirSync(wazirReportsDir, { withFileTypes: true })) {
+          if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+            files.add(path.join(wazirReportsDir, entry.name));
+          }
+        }
+      } catch {
+        // ignore unreadable reports directory
+      }
+    }
+
+    const wazirLedgersDir = path.join(this.wazirHome, 'ledgers');
+    if (fs.existsSync(wazirLedgersDir)) {
+      this.walkForLedgers(wazirLedgersDir, 0, 2, files);
     }
 
     const wazirJson = path.join(this.wazirHome, 'wazir.json');
@@ -49,8 +63,8 @@ export class FleetLedgerService {
       if (fs.existsSync(p)) files.add(p);
     }
 
-    const lorecraftRoot = path.join(home, 'Code/lorecraft');
-    const roots = [lorecraftRoot, ...extraRoots].filter((r) => fs.existsSync(r));
+    const lorecraftRoot = repoRoot ? path.join(path.dirname(repoRoot), 'lorecraft') : null;
+    const roots = [lorecraftRoot, ...extraRoots].filter((r): r is string => Boolean(r) && fs.existsSync(r));
     for (const root of roots) {
       this.walkForLedgers(root, 0, 3, files);
     }
@@ -134,19 +148,22 @@ export class FleetLedgerService {
       const keySeed = `${filePath}:${i}:${String(rec.run_id ?? rec.work_package_id ?? rec.package_id ?? '')}:${String(rec.start_time ?? rec.started_at ?? rec.event_ts ?? '')}`;
       const id = `ledger-${crypto.createHash('sha256').update(keySeed).digest('hex').slice(0, 12)}`;
 
-      const machineId = String(rec.worker_id ?? rec.execution_host ?? 'unknown');
-      const modelId = String(rec.model_id ?? 'unknown');
+      const machineId = String(rec.worker_id ?? rec.machine_id ?? rec.computer_id ?? rec.execution_host ?? 'unknown');
+      const modelId = String(rec.model_id ?? rec.model ?? 'unknown');
       const authority = String(rec.parent_id ?? (isWazirBuild ? 'fleet-dispatch' : 'wazir-orch'));
       const projectId = String(rec.project_id ?? fallbackProject);
       const objective = String(rec.package_id ?? rec.work_package_id ?? rec.task_class ?? 'Fleet execution');
 
-      const rawStatus = String(rec.acceptance_status ?? rec.verification_result ?? '').toLowerCase();
+      const rawStatus = String(rec.acceptance_status ?? rec.verification_result ?? rec.status ?? '').toLowerCase();
+      const testResultsObj = (rec.test_results && typeof rec.test_results === 'object' ? rec.test_results : undefined) as Record<string, unknown> | undefined;
+      const executedCleanly = rawStatus === 'executed' && (testResultsObj?.all_passed === true || rec.patch_applied === true);
       const passed =
         rawStatus === 'accepted' ||
         rawStatus === 'ok' ||
         rawStatus === 'success' ||
         rawStatus === 'succeeded' ||
         rawStatus === 'verified' ||
+        executedCleanly ||
         rawStatus.includes('pass') ||
         rawStatus.includes('completed');
       const status = passed ? 'completed' : 'failed';
@@ -165,9 +182,14 @@ export class FleetLedgerService {
         ? Number(((outputTokens / durationMs) * 1000).toFixed(2))
         : undefined;
       const costUsd = Number(rec.estimated_cost ?? rec.cost_usd ?? 0) || 0;
-      const errorMsg = typeof rec.error === 'string'
+      const rawError = typeof rec.error === 'string'
         ? rec.error
-        : (typeof rec.failure_reason === 'string' ? rec.failure_reason : undefined);
+        : (typeof rec.failure_reason === 'string'
+          ? rec.failure_reason
+          : (Array.isArray(rec.errors) && rec.errors.length > 0
+            ? String(rec.errors[0])
+            : (typeof rec.stderr === 'string' && rec.stderr.trim() ? rec.stderr.trim() : undefined)));
+      const errorMsg = rawError ? sanitizeUntrustedOutput(rawError) : undefined;
 
       const runRecord: ControlCenterRunRecord = {
         id,
@@ -240,6 +262,9 @@ export class FleetLedgerService {
       const createdAt = String(ex.createdAt ?? new Date().toISOString());
       const updatedAt = String(ex.completedAt ?? createdAt);
 
+      const firstErr = typeof rec.error === 'string'
+        ? rec.error
+        : (Array.isArray(rec.errors) && rec.errors.length > 0 ? String(rec.errors[0]) : undefined);
       this.store.upsertRun({
         id,
         correlation_id: String(rec.requestId ?? id),
@@ -253,7 +278,7 @@ export class FleetLedgerService {
         input_tokens: inputTokens,
         output_tokens: outputTokens,
         cost_usd: 0,
-        error: typeof rec.error === 'string' ? rec.error : undefined,
+        error: firstErr ? sanitizeUntrustedOutput(firstErr) : undefined,
         created_at: createdAt,
         updated_at: updatedAt,
       });

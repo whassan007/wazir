@@ -6,15 +6,28 @@ import {
   BenchmarkAndAnalyticsService,
   ConfigRegistryService,
   ContextObservatoryService,
+  ControlCenterCompatibilityService,
   ControlCenterIntelligenceEngine,
   EXECUTION_PATTERNS,
+  FleetCurrencyService,
+  FleetLogCollectorService,
+  FleetSecurityError,
   IntelligenceV7Service,
   MissionControlEngine,
   OptimizationActionsService,
+  OptimizationFixValidationError,
   PATTERN_CATALOG,
+  ProtectedModelError,
+  RemediationEngineService,
+  RemediationValidationError,
+  RemoteModelManagerService,
   ReportingService,
   SetupDiscoveryService,
+  VALID_OPTIMIZATION_LIFECYCLE_STATES,
   buildTopologyGraph,
+  getFailureCauseMeta,
+  hasFailureCauseMeta,
+  normalizeFailureCauseCategory,
   type ControlCenterService,
   type ReportFormat,
   type SankeyLens,
@@ -32,6 +45,217 @@ export interface ControlCenterRouteOptions {
 
 export function registerControlCenterRoutes(app: Express, options: ControlCenterRouteOptions): void {
   const requireViewer = options.auth.requireViewerOrOperator ?? options.auth.requireOperator;
+
+  const adapterObs = new AdapterObservatoryService();
+  const contextObs = new ContextObservatoryService();
+  const configRegistry = new ConfigRegistryService(options.service.store);
+  const missionEngine = new MissionControlEngine();
+  const benchmarkSvc = new BenchmarkAndAnalyticsService(options.service.store);
+  const optimizerSvc = new AdaptiveOptimizerService();
+  const analystSvc = new AiAnalystService(options.service.store);
+  const reportingSvc = new ReportingService(options.service.store);
+  const intelligenceEngine = new ControlCenterIntelligenceEngine(options.service.store);
+  const v7Svc = new IntelligenceV7Service(options.service.store);
+  const setupSvc = new SetupDiscoveryService();
+  const compatibilitySvc = new ControlCenterCompatibilityService(options.service.store);
+
+  app.get('/api/v1/control-center/compatibility', requireViewer, (_req: Request, res: Response) => {
+    res.json(compatibilitySvc.checkCompatibility());
+  });
+
+  const remediationSvc = new RemediationEngineService({
+    store: options.service.store,
+    identity: v7Svc.identity,
+    configRegistry,
+    onRefreshEndpoints: async () => {
+      const discovered = await options.service.discoverFleet({ probeInference: false });
+      const tested = await v7Svc.endpointObservatory.testAllEndpoints(1500);
+      return {
+        stdout: [
+          `Discovered ${discovered.machines.length} machine(s), ${discovered.endpoints.length} endpoint(s).`,
+          `Probed ${tested.tested} endpoint(s): ${tested.healthy} healthy, ${tested.offline} offline.`,
+        ].join('\n'),
+        exitCode: 0,
+      };
+    },
+    onSyncLedgers: () => {
+      const summary = options.service.syncExecutionLedgers();
+      return { ingestedRuns: summary.ingestedRuns, scannedFiles: summary.scannedFiles };
+    },
+  });
+
+  app.get('/api/v1/control-center/remediation/incidents', requireViewer, (req: Request, res: Response) => {
+    const incidents = remediationSvc.listIncidents({
+      projectId: typeof req.query.projectId === 'string' ? req.query.projectId : undefined,
+      machineId: typeof req.query.machineId === 'string' ? req.query.machineId : undefined,
+      modelId: typeof req.query.modelId === 'string' ? req.query.modelId : undefined,
+      severity: typeof req.query.severity === 'string' ? req.query.severity : undefined,
+      status: typeof req.query.status === 'string' ? req.query.status : undefined,
+      priority: typeof req.query.priority === 'string' ? (req.query.priority as any) : undefined,
+    });
+    res.json({ incidents });
+  });
+
+  app.get('/api/v1/control-center/remediation/incidents/:incidentId/evidence', requireViewer, (req: Request, res: Response) => {
+    res.json(remediationSvc.inspectIncidentEvidence(String(req.params.incidentId)));
+  });
+
+  app.post('/api/v1/control-center/remediation/incidents/:incidentId/diagnose', options.auth.requireOperator, async (req: Request, res: Response) => {
+    try {
+      res.json(await remediationSvc.diagnoseIncident(String(req.params.incidentId), 'operator'));
+    } catch (error) {
+      res.status(error instanceof RemediationValidationError ? error.statusCode : 500).json({
+        error: error instanceof Error ? error.message : 'Diagnosis failed',
+      });
+    }
+  });
+
+  app.get('/api/v1/control-center/remediation/plans', requireViewer, (req: Request, res: Response) => {
+    const limit = Number(req.query.limit ?? 100) || 100;
+    res.json({ plans: remediationSvc.listPlans(limit) });
+  });
+
+  app.post('/api/v1/control-center/remediation/plans', options.auth.requireOperator, (req: Request, res: Response) => {
+    const incidentId = typeof req.body?.incidentId === 'string' ? req.body.incidentId.trim() : '';
+    if (!incidentId) {
+      res.status(400).json({ error: 'incidentId is required' });
+      return;
+    }
+    try {
+      const plan = remediationSvc.createRepairPlan(incidentId, {
+        actor: 'operator',
+        approvalMode: typeof req.body?.approvalMode === 'string' ? (req.body.approvalMode as any) : undefined,
+        projectId: typeof req.body?.projectId === 'string' ? req.body.projectId : undefined,
+      });
+      res.status(201).json(plan);
+    } catch (error) {
+      res.status(error instanceof RemediationValidationError ? error.statusCode : 500).json({
+        error: error instanceof Error ? error.message : 'Failed to create repair plan',
+      });
+    }
+  });
+
+  app.get('/api/v1/control-center/remediation/plans/:remediationId', requireViewer, (req: Request, res: Response) => {
+    try {
+      res.json(remediationSvc.getPlan(String(req.params.remediationId)));
+    } catch (error) {
+      res.status(error instanceof RemediationValidationError ? error.statusCode : 500).json({
+        error: error instanceof Error ? error.message : 'Plan not found',
+      });
+    }
+  });
+
+  app.post('/api/v1/control-center/remediation/plans/:remediationId/preflight', options.auth.requireOperator, (req: Request, res: Response) => {
+    try {
+      res.json(remediationSvc.runPreflight(String(req.params.remediationId), 'operator'));
+    } catch (error) {
+      res.status(error instanceof RemediationValidationError ? error.statusCode : 500).json({
+        error: error instanceof Error ? error.message : 'Preflight failed',
+      });
+    }
+  });
+
+  app.post('/api/v1/control-center/remediation/plans/:remediationId/approve', options.auth.requireOperator, (req: Request, res: Response) => {
+    try {
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason : 'Approved by operator';
+      res.json(remediationSvc.approvePlan(String(req.params.remediationId), 'operator', reason));
+    } catch (error) {
+      res.status(error instanceof RemediationValidationError ? error.statusCode : 500).json({
+        error: error instanceof Error ? error.message : 'Approval failed',
+      });
+    }
+  });
+
+  app.post('/api/v1/control-center/remediation/plans/:remediationId/reject', options.auth.requireOperator, (req: Request, res: Response) => {
+    try {
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason : 'Rejected by operator';
+      res.json(remediationSvc.rejectPlan(String(req.params.remediationId), 'operator', reason));
+    } catch (error) {
+      res.status(error instanceof RemediationValidationError ? error.statusCode : 500).json({
+        error: error instanceof Error ? error.message : 'Rejection failed',
+      });
+    }
+  });
+
+  app.post('/api/v1/control-center/remediation/plans/:remediationId/execute', options.auth.requireOperator, async (req: Request, res: Response) => {
+    try {
+      res.json(await remediationSvc.executePlan(String(req.params.remediationId), 'operator'));
+    } catch (error) {
+      res.status(error instanceof RemediationValidationError ? error.statusCode : 500).json({
+        error: error instanceof Error ? error.message : 'Execution failed',
+      });
+    }
+  });
+
+  app.post('/api/v1/control-center/remediation/plans/:remediationId/cancel', options.auth.requireOperator, (req: Request, res: Response) => {
+    try {
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason : 'Cancelled by operator';
+      res.json(remediationSvc.cancelExecution(String(req.params.remediationId), 'operator', reason));
+    } catch (error) {
+      res.status(error instanceof RemediationValidationError ? error.statusCode : 500).json({
+        error: error instanceof Error ? error.message : 'Cancellation failed',
+      });
+    }
+  });
+
+  app.post('/api/v1/control-center/remediation/plans/:remediationId/verify', options.auth.requireOperator, async (req: Request, res: Response) => {
+    try {
+      res.json(await remediationSvc.verifyPlan(String(req.params.remediationId), 'verifier'));
+    } catch (error) {
+      res.status(error instanceof RemediationValidationError ? error.statusCode : 500).json({
+        error: error instanceof Error ? error.message : 'Verification failed',
+      });
+    }
+  });
+
+  app.post('/api/v1/control-center/remediation/plans/:remediationId/rollback', options.auth.requireOperator, (req: Request, res: Response) => {
+    try {
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason : 'Rollback requested';
+      res.json(remediationSvc.rollbackPlan(String(req.params.remediationId), 'operator', reason));
+    } catch (error) {
+      res.status(error instanceof RemediationValidationError ? error.statusCode : 500).json({
+        error: error instanceof Error ? error.message : 'Rollback failed',
+      });
+    }
+  });
+
+  app.get('/api/v1/control-center/remediation/plans/:remediationId/compare', requireViewer, (req: Request, res: Response) => {
+    try {
+      const plan = remediationSvc.getPlan(String(req.params.remediationId));
+      res.json({
+        remediationId: plan.remediationId,
+        state: plan.state,
+        measurementComparison: plan.measurementComparison,
+      });
+    } catch (error) {
+      res.status(error instanceof RemediationValidationError ? error.statusCode : 500).json({
+        error: error instanceof Error ? error.message : 'Comparison failed',
+      });
+    }
+  });
+
+  app.get('/api/v1/control-center/remediation/pipeline', requireViewer, (_req: Request, res: Response) => {
+    res.json(remediationSvc.getPipelineSummary());
+  });
+
+  app.get('/api/v1/control-center/remediation/history', requireViewer, (req: Request, res: Response) => {
+    const limit = Number(req.query.limit ?? 50) || 50;
+    res.json({ history: remediationSvc.listPlans(limit) });
+  });
+  const optimizationActionsSvc = new OptimizationActionsService({
+    store: options.service.store,
+    onRefreshEndpoints: async () => {
+      const discovered = await options.service.discoverFleet({ probeInference: false });
+      const tested = await v7Svc.endpointObservatory.testAllEndpoints(1500);
+      return {
+        stdout: [
+          `Discovered ${discovered.machines.length} machine(s), ${discovered.endpoints.length} endpoint(s), ${discovered.modelInstances.length} model instance(s).`,
+          `Probed ${tested.tested} endpoint(s): ${tested.healthy} healthy, ${tested.offline} offline.`,
+        ].join('\n'),
+        exitCode: 0,
+      };
+    },
+  });
 
   // GET /api/v1/control-center/overview
   app.get('/api/v1/control-center/overview', requireViewer, async (req: Request, res: Response) => {
@@ -252,15 +476,131 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
   });
 
   // Phase 2-5 Control Center routes
-  const adapterObs = new AdapterObservatoryService();
-  const contextObs = new ContextObservatoryService();
-  const configRegistry = new ConfigRegistryService();
-  const missionEngine = new MissionControlEngine();
-  const benchmarkSvc = new BenchmarkAndAnalyticsService(options.service.store);
-  const optimizerSvc = new AdaptiveOptimizerService();
-  const optimizationActionsSvc = new OptimizationActionsService();
-  const analystSvc = new AiAnalystService(options.service.store);
-  const reportingSvc = new ReportingService(options.service.store);
+
+  const logCollectorSvc = new FleetLogCollectorService(options.service.store, v7Svc.identity);
+  const currencySvc = new FleetCurrencyService(options.service.store, v7Svc.identity);
+  const remoteManagerSvc = new RemoteModelManagerService(options.service.store, v7Svc.identity);
+
+  app.get('/api/v1/control-center/fleet/logs', requireViewer, (req: Request, res: Response) => {
+    const machineId = typeof req.query.machineId === 'string' ? req.query.machineId : undefined;
+    const runtime = typeof req.query.runtime === 'string' ? req.query.runtime : undefined;
+    const level = typeof req.query.level === 'string' ? req.query.level : undefined;
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const limit = Number(req.query.limit ?? 200) || 200;
+    res.json(logCollectorSvc.queryLogs({ machineId, runtime, level, search, limit }));
+  });
+
+  app.post('/api/v1/control-center/fleet/logs/collect', options.auth.requireOperator, async (req: Request, res: Response) => {
+    try {
+      const machineId = typeof req.body?.machineId === 'string' ? req.body.machineId : undefined;
+      const includeRemote = req.body?.includeRemote !== undefined ? Boolean(req.body.includeRemote) : !process.env.VITEST;
+      const tailLines = req.body?.tailLines !== undefined ? Number(req.body.tailLines) : undefined;
+      if (req.body?.syncLedgers !== false) {
+        options.service.syncExecutionLedgers();
+      }
+      const result = await logCollectorSvc.collectLogs({ machineId, includeRemote, tailLines });
+      res.json(result);
+    } catch (error) {
+      if (error instanceof FleetSecurityError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Log collection failed' });
+    }
+  });
+
+  app.get('/api/v1/control-center/fleet/currency', requireViewer, async (req: Request, res: Response) => {
+    try {
+      const machineId = typeof req.query.machineId === 'string' ? req.query.machineId : undefined;
+      const online = req.query.online === '1' || req.query.online === 'true';
+      const report = await currencySvc.checkFleetCurrency({ machineId, online });
+      res.json(report);
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Currency check failed' });
+    }
+  });
+
+  app.get('/api/v1/control-center/fleet/models/suggestions', requireViewer, (req: Request, res: Response) => {
+    const machineId = typeof req.query.machineId === 'string' ? req.query.machineId : undefined;
+    res.json({ suggestions: currencySvc.suggestNewModels({ machineId }) });
+  });
+
+  app.post('/api/v1/control-center/fleet/models/manage', options.auth.requireOperator, (req: Request, res: Response) => {
+    const action = typeof req.body?.action === 'string' ? req.body.action.trim() : '';
+    const machineId = typeof req.body?.machineId === 'string' ? req.body.machineId.trim() : '';
+    const modelName = typeof req.body?.modelName === 'string' ? req.body.modelName.trim() : '';
+    if (!['pull', 'update', 'remove', 'upgrade'].includes(action) || !machineId || !modelName) {
+      res.status(400).json({ error: 'action (pull|update|remove|upgrade), machineId, and modelName are required' });
+      return;
+    }
+    try {
+      const job = remoteManagerSvc.startModelOperation({
+        action: action as 'pull' | 'update' | 'remove' | 'upgrade',
+        machineId,
+        endpointId: typeof req.body?.endpointId === 'string' ? req.body.endpointId : undefined,
+        modelName,
+        targetModelName: typeof req.body?.targetModelName === 'string' ? req.body.targetModelName : undefined,
+        removeOld: Boolean(req.body?.removeOld),
+        force: Boolean(req.body?.force),
+      });
+      res.json(job);
+    } catch (error) {
+      if (error instanceof ProtectedModelError) {
+        res.status(409).json({ error: error.message, protected: true, referencedBy: error.referencedBy });
+        return;
+      }
+      if (error instanceof FleetSecurityError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Model operation failed' });
+    }
+  });
+
+  app.post('/api/v1/control-center/fleet/server/upgrade', options.auth.requireOperator, (req: Request, res: Response) => {
+    const machineId = typeof req.body?.machineId === 'string' ? req.body.machineId.trim() : '';
+    const runtime = typeof req.body?.runtime === 'string' ? req.body.runtime.trim() : '';
+    if (!machineId || !runtime) {
+      res.status(400).json({ error: 'machineId and runtime are required' });
+      return;
+    }
+    try {
+      const job = remoteManagerSvc.startServerUpgrade({
+        machineId,
+        runtime,
+        dryRun: req.body?.dryRun !== undefined ? Boolean(req.body.dryRun) : true,
+      });
+      res.json(job);
+    } catch (error) {
+      if (error instanceof FleetSecurityError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Server upgrade failed' });
+    }
+  });
+
+  app.get('/api/v1/control-center/fleet/operations', requireViewer, (req: Request, res: Response) => {
+    const limit = Number(req.query.limit ?? 50) || 50;
+    res.json({
+      operations: remoteManagerSvc.listJobs(limit),
+      audit: options.service.store.listFleetAudit(limit),
+    });
+  });
+
+  app.get('/api/v1/control-center/fleet/operations/:jobId', requireViewer, (req: Request, res: Response) => {
+    const job = remoteManagerSvc.getJob(String(req.params.jobId));
+    if (!job) {
+      res.status(404).json({ error: 'operation job not found' });
+      return;
+    }
+    res.json(job);
+  });
+
+  app.get('/api/v1/control-center/audit', requireViewer, (req: Request, res: Response) => {
+    const limit = Number(req.query.limit ?? 100) || 100;
+    res.json({ entries: options.service.store.listFleetAudit(limit) });
+  });
 
   app.get('/api/v1/control-center/topology', requireViewer, (req: Request, res: Response) => {
     const lens = (typeof req.query.lens === 'string' ? req.query.lens : 'physical') as TopologyLens;
@@ -336,8 +676,21 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
   });
 
   app.post('/api/v1/control-center/benchmarks/run', options.auth.requireOperator, async (req: Request, res: Response) => {
+    const endpointUrl = typeof req.body?.endpointUrl === 'string' ? req.body.endpointUrl.trim() : '';
+    const modelId = typeof req.body?.modelId === 'string' ? req.body.modelId.trim() : '';
+    let validUrl = false;
     try {
-      const result = await benchmarkSvc.runEndpointBenchmark(req.body ?? {});
+      const parsed = new URL(endpointUrl);
+      validUrl = parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+      validUrl = false;
+    }
+    if (!validUrl || !modelId) {
+      res.status(400).json({ error: 'Valid http/https endpointUrl and modelId are required' });
+      return;
+    }
+    try {
+      const result = await benchmarkSvc.runEndpointBenchmark({ ...req.body, endpointUrl, modelId });
       res.json(result);
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Benchmark failed' });
@@ -396,7 +749,11 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
       : [...baseCandidates, ...failureCandidates]
     ).map(c => {
       const persisted = optimizationActionsSvc.getLifecycle(c.id);
-      return persisted ? { ...c, lifecycleState: persisted.state, workflow: persisted.workflow } : c;
+      const canAutoFix = optimizationActionsSvc.canAutoFix(c.id);
+      const latestFixJob = optimizationActionsSvc.getLatestJobForCandidate(c.id);
+      return persisted
+        ? { ...c, lifecycleState: persisted.state, workflow: persisted.workflow, canAutoFix, latestFixJob }
+        : { ...c, canAutoFix, latestFixJob };
     });
     const fleet = v7Svc.identity.getCanonicalFleet();
     const paretoPoints = fleet.machines
@@ -418,14 +775,23 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
   });
 
   app.post('/api/v1/control-center/optimization/action', options.auth.requireOperator, (req: Request, res: Response) => {
-    const id = typeof req.body?.id === 'string' ? req.body.id : '';
-    const action = typeof req.body?.action === 'string' ? req.body.action : 'approved';
-    const title = typeof req.body?.title === 'string' ? req.body.title : id;
-    const candidateAction = typeof req.body?.candidateAction === 'string' ? req.body.candidateAction : undefined;
+    const id = typeof req.body?.id === 'string' ? req.body.id.trim() : '';
+    const action = typeof req.body?.action === 'string' ? req.body.action.trim() : 'approved';
+    const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const rawCandidateAction = typeof req.body?.candidateAction === 'string' ? req.body.candidateAction.trim() : '';
     if (!id) {
       res.status(400).json({ error: 'id is required' });
       return;
     }
+    if (!VALID_OPTIMIZATION_LIFECYCLE_STATES.has(action as any)) {
+      res.status(400).json({ error: 'action must be one of: proposed, approved, rejected' });
+      return;
+    }
+    const causeCategory = normalizeFailureCauseCategory(id);
+    const causeMeta = hasFailureCauseMeta(causeCategory) ? getFailureCauseMeta(causeCategory) : undefined;
+    const title = rawTitle || (causeMeta ? `Fix: ${causeMeta.title}` : id);
+    const candidateAction = rawCandidateAction || causeMeta?.recommendedFixes[0] || undefined;
+
     // Approving a candidate generates (and attaches) a concrete fan-out workflow for it,
     // using the same DAG generator as Workflow Studio, instead of only flipping a status flag.
     const workflow = action === 'approved'
@@ -436,14 +802,22 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
   });
 
   app.post('/api/v1/control-center/optimization/fix', options.auth.requireOperator, (req: Request, res: Response) => {
-    const id = typeof req.body?.id === 'string' ? req.body.id : '';
-    const command = typeof req.body?.command === 'string' ? req.body.command : '';
-    if (!id || !command) {
-      res.status(400).json({ error: 'id and command are required' });
+    const id = typeof req.body?.id === 'string' ? req.body.id.trim() : '';
+    const command = typeof req.body?.command === 'string' ? req.body.command : undefined;
+    if (!id) {
+      res.status(400).json({ error: 'id is required' });
       return;
     }
-    const job = optimizationActionsSvc.startFix(id, command);
-    res.json(job);
+    try {
+      const job = optimizationActionsSvc.startFix(id, command);
+      res.json(job);
+    } catch (error) {
+      if (error instanceof OptimizationFixValidationError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to start optimization fix' });
+    }
   });
 
   app.get('/api/v1/control-center/optimization/fix/:jobId', requireViewer, (req: Request, res: Response) => {
@@ -469,8 +843,12 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
 
   app.post('/api/v1/control-center/reports/generate', options.auth.requireOperator, (req: Request, res: Response) => {
     const reportType = typeof req.body?.reportType === 'string' ? req.body.reportType : 'fleet_health';
-    const format = (typeof req.body?.format === 'string' ? req.body.format : 'markdown') as ReportFormat;
-    const report = reportingSvc.generateReport({ reportType, format });
+    const format = typeof req.body?.format === 'string' ? req.body.format : 'markdown';
+    if (!['json', 'markdown', 'csv', 'html', 'pdf'].includes(format)) {
+      res.status(400).json({ error: `Unsupported report format: ${format}` });
+      return;
+    }
+    const report = reportingSvc.generateReport({ reportType, format: format as ReportFormat });
     if (format === 'pdf' && Buffer.isBuffer(report.content)) {
       res.setHeader('Content-Type', 'application/pdf');
       res.send(report.content);
@@ -479,12 +857,10 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
     res.json(report);
   });
 
-  const intelligenceEngine = new ControlCenterIntelligenceEngine(options.service.store);
-  const v7Svc = new IntelligenceV7Service(options.service.store);
-
   app.get('/api/v1/control-center/intelligence/executive-overview', requireViewer, (req: Request, res: Response) => {
     const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
-    const windowHours = Number(req.query.windowHours ?? 0) || 0;
+    const rawWindow = Number(req.query.windowHours ?? 0);
+    const windowHours = Number.isFinite(rawWindow) && rawWindow > 0 ? rawWindow : 0;
     res.json(v7Svc.getExecutiveOverview({ projectId, windowHours }));
   });
 
@@ -528,7 +904,6 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
     const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
     res.json(analystSvc.getDefaultBriefing(projectId));
   });
-  const setupSvc = new SetupDiscoveryService();
 
   app.get('/api/v1/control-center/setup', requireViewer, (_req: Request, res: Response) => {
     res.json(setupSvc.loadSavedSetup());
@@ -564,7 +939,8 @@ export function registerControlCenterRoutes(app: Express, options: ControlCenter
   app.get('/api/v1/control-center/intelligence/sankey', requireViewer, (req: Request, res: Response) => {
     const lens = (typeof req.query.lens === 'string' ? req.query.lens : 'attempts') as any;
     const perspective = (typeof req.query.perspective === 'string' ? req.query.perspective : 'fleet') as any;
-    const windowHours = Number(req.query.windowHours ?? 24) || 0;
+    const rawWindow = Number(req.query.windowHours ?? 24);
+    const windowHours = Number.isFinite(rawWindow) && rawWindow > 0 ? rawWindow : 0;
     const projects = typeof req.query.projects === 'string' && req.query.projects.trim()
       ? req.query.projects.split(',').map(s => s.trim()).filter(Boolean)
       : undefined;
