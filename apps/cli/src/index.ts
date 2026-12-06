@@ -13,6 +13,7 @@ import { resolveAuthoritativePackageVersion } from './version.js';
 import { globalStartupProfiler } from './startupProfiler.js';
 import { registerConsolidatedCommands } from './commands/consolidatedCommands.js';
 import { registerControlCenterCommands } from './commands/controlCenterCommands.js';
+import { registerOsCommands } from './commands/osCommands.js';
 
 let mcpRuntimeChecker: (() => boolean) | undefined;
 let deferredCommandsRegistered = false;
@@ -20,7 +21,7 @@ let deferredCommandsRegistered = false;
 async function ensureDeferredCommandsRegistered(): Promise<void> {
   if (deferredCommandsRegistered) return;
   deferredCommandsRegistered = true;
-  const [mcpMod, webMod, mobileMod, goalMod, workflowMod, handoffMod, shellMod, assureMod] = await Promise.all([
+  const [mcpMod, webMod, mobileMod, goalMod, workflowMod, handoffMod, shellMod, assureMod, skillsMod] = await Promise.all([
     import('./mcp.js'),
     import('./web.js'),
     import('./mobile.js'),
@@ -29,6 +30,7 @@ async function ensureDeferredCommandsRegistered(): Promise<void> {
     import('./handoff.js'),
     import('./commands/shellCommand.js'),
     import('./commands/assure.js'),
+    import('./commands/skillsCommands.js'),
   ]);
   mcpRuntimeChecker = mcpMod.wasMCPRuntimeUsed;
   mcpMod.registerMCPCommands(program);
@@ -39,6 +41,7 @@ async function ensureDeferredCommandsRegistered(): Promise<void> {
   program.addCommand(handoffMod.createHandoffCommand());
   workflowMod.registerWorkflowCommands(program);
   assureMod.registerAssureCommands(program);
+  skillsMod.registerSkillsCommands(program);
 }
 
 globalStartupProfiler.mark('cli.entry');
@@ -68,13 +71,6 @@ export function tryHandleFastCliFlags(
       writeOut(`${version}\n`);
       return true;
     }
-  } else if (
-    argv.length === 2 &&
-    argv[0] === 'version' &&
-    (argv[1] === '--json' || argv[1] === '-j')
-  ) {
-    writeOut(`${JSON.stringify({ version })}\n`);
-    return true;
   }
   return false;
 }
@@ -95,7 +91,12 @@ const invokedExecutableName = (() => {
   return raw.toLowerCase() === 'wazir' ? 'wazir' : 'wa';
 })();
 
-const VALID_ROUTING_MODES: readonly RoutingMode[] = ['AUTO', 'NVIDIA', 'LOCAL_ONLY', 'HYBRID', 'PROVIDER_ONLY'];
+const VALID_ROUTING_MODES: readonly RoutingMode[] = [
+  'DIRECT', 'AUTO', 'FAST', 'BALANCED', 'POWERFUL',
+  'COST_OPTIMIZED', 'COST_AWARE', 'QUALITY_OPTIMIZED', 'QUALITY_FIRST', 'LATENCY_FIRST',
+  'LOCAL_ONLY', 'CLOUD_ONLY', 'HYBRID', 'PROVIDER_ONLY', 'NVIDIA',
+  'LOCAL_FIRST', 'LOADED_ONLY', 'STRICT_MODEL', 'ORCHESTRATED', 'DISTRIBUTED',
+] as unknown as readonly RoutingMode[];
 const VALID_PERMISSION_MODES = ['ask', 'auto', 'read-only'] as const;
 const VALID_THEME_MODES = ['auto', 'dark', 'light', 'mono'] as const;
 
@@ -178,7 +179,7 @@ const program = new Command();
 
 program
   .name(invokedExecutableName)
-  .description('Wazir — local and distributed terminal coding agent')
+  .description('WAEL AI OS — Sovereign Intelligence. Strategic Execution. (Wazir orchestration subsystem)')
   .version(CLI_VERSION)
   .option('--no-banner', 'Disable the Wazir terminal startup banner')
   .option('--no-color', 'Disable ANSI colors in terminal output')
@@ -300,7 +301,22 @@ program
     }
   });
 
-const updateCmd = new Command().name('update').description('Manage verified Wazir updates and the persistent updater');
+const updateCmd = new Command()
+  .name('update')
+  .description('Manage verified Wazir updates and the persistent updater')
+  .option('--check', 'Check for updates without modifying anything')
+  .option('--version <version>', 'Target a specific release version')
+  .option('--channel <channel>', 'Override update channel (stable, prerelease, development)')
+  .option('--dry-run', 'Show the update plan without making changes')
+  .option('--force', 'Override PATH conflicts or active job deferral')
+  .option('--rollback', 'Restore the previous verified installation')
+  .option('--json', 'Output JSON')
+  .action(async (options) => {
+    const { runSelfUpdate, formatSelfUpdateTerminal } = await import('./updater/selfUpdate.js');
+    const result = await runSelfUpdate(options);
+    console.log(options.json ? JSON.stringify(result, null, 2) : formatSelfUpdateTerminal(result));
+    if (!result.ok) process.exitCode = 1;
+  });
 updateCmd.command('status').description('Show installed components and updater status').option('--json', 'Output JSON').action(async (options) => {
   const { getUpdateStatus, getUpdateConfig } = await import('./updater/service.js');
   const status = await getUpdateStatus();
@@ -377,6 +393,20 @@ program.hook('postAction', async () => {
   if (mcpRuntimeChecker?.()) {
     const { closeMCPRegistries } = await import('@wazir/core');
     await closeMCPRegistries();
+  }
+  try {
+    const { evaluateUpdateNotice } = await import('./updater/notifier.js');
+    const { resolveAuthoritativePackageVersion } = await import('./version.js');
+    const notice = evaluateUpdateNotice({
+      installedVersion: resolveAuthoritativePackageVersion(),
+      isJson: process.argv.includes('--json'),
+      isTty: Boolean(process.stdout.isTTY),
+    });
+    if (notice.showNotice && notice.message) {
+      console.error(`\n${notice.message}`);
+    }
+  } catch {
+    // Offline update notice is best-effort.
   }
   globalStartupProfiler.mark('cli.post_action');
   globalStartupProfiler.emitIfEnabled();
@@ -711,54 +741,7 @@ engineCmd
 
 program.addCommand(engineCmd);
 
-// shell command (Hybrid Linux PTY + Wazir AI shell)
-const shellCmd = new Command()
-  .name('shell')
-  .description('Start an interactive hybrid Linux shell (native POSIX commands + natural-language Wazir tasks)')
-  .option('-c, --command <line>', 'Execute a single hybrid input line and exit')
-  .action(async (options) => {
-    const readline = await import('node:readline');
-    const { HybridShellSession } = await import('@wazir/ubuntu-os');
-    const session = new HybridShellSession({
-      aiHandler: async (prompt) => {
-        const { createEngine } = await import('./engine.js');
-        const engine = await createEngine();
-        const { executeTask } = await import('./run.js');
-        const res = await executeTask(engine, prompt, { quiet: false });
-        return {
-          exitCode: res.success ? 0 : 1,
-          stdout: res.result ?? '',
-          stderr: res.errors.join('\n'),
-        };
-      },
-    });
-    if (options.command) {
-      const res = await session.executeLine(String(options.command));
-      if (res.stdout) process.stdout.write(res.stdout);
-      if (res.stderr) process.stderr.write(res.stderr);
-      process.exit(res.exitCode);
-    }
-    const rl = readline.createInterface({
-      input: process.stdin,
-      output: process.stdout,
-      prompt: `wazir(${session.getMode()})> `,
-    });
-    rl.prompt();
-    rl.on('line', async (line) => {
-      if (line.trim() === 'exit' || line.trim() === 'quit') {
-        rl.close();
-        return;
-      }
-      const res = await session.executeLine(line);
-      if (res.stdout) process.stdout.write(res.stdout);
-      if (res.stderr) process.stderr.write(res.stderr);
-      rl.setPrompt(`wazir(${session.getMode()})> `);
-      rl.prompt();
-    });
-    rl.on('close', () => process.exit(0));
-  });
-
-program.addCommand(shellCmd);
+// `wa shell` is registered by shellMod.registerShellAndMetaCommands(program, CLI_VERSION)
 
 // backend command (Replaceable Execution Backends)
 const backendCmd = new Command()
@@ -1167,23 +1150,8 @@ executionPlanCmd
 
 program.addCommand(executionPlanCmd);
 
-// qualify command — Part 7 & 11 Zero-Manual-Test Qualification
-program
-  .command('qualify [scope]')
-  .description('Run automated user journeys (A-H), 12 fault injections, and 15 acceptance gates (scope: all|journeys|faults|acceptance)')
-  .option('--detail', 'Include full progressive-disclosure evidence')
-  .option('--json', 'Output in JSON format')
-  .action(async (scope = 'all', options) => {
-    const { createStandaloneMetaHarnessService } = await import('./engine.js');
-    const svc = await createStandaloneMetaHarnessService();
-    const { qualifyMetaHarnessCommand } = await import('./commands/metaHarnessCommands.js');
-    const normalized = ['all', 'journeys', 'faults', 'acceptance'].includes(scope)
-      ? (scope as 'all' | 'journeys' | 'faults' | 'acceptance')
-      : 'all';
-    const res = await qualifyMetaHarnessCommand(svc, normalized, options);
-    console.log(res.output);
-    process.exit(res.code);
-  });
+import { registerQualifyCommands } from './commands/qualifyCommands.js';
+registerQualifyCommands(program);
 
 // task command
 const taskCmd = new Command()
@@ -1218,6 +1186,8 @@ taskCmd
         type: options.type as any,
         model: options.model,
         agent: options.agent,
+        computer: options.computer,
+        runtime: options.runtime,
         force: options.force,
         maxTurns: options.maxTurns ? Number(options.maxTurns) : undefined,
         preset: options.preset,
@@ -1242,6 +1212,9 @@ taskCmd
   .option('--type <type>', 'Task type: chat, coding, research, etc.')
   .option('--allow-hosted', 'Allow routing to an authenticated hosted provider (NVIDIA, Anthropic, OpenAI, Google)')
   .option('--routing-mode <mode>', 'Routing policy mode: AUTO, NVIDIA, LOCAL_ONLY, HYBRID, PROVIDER_ONLY')
+  .option('--mode <mode>', 'Alias for --routing-mode')
+  .option('--node <id>', 'Target specific fleet node/computer (alias for --computer)')
+  .option('--orchestrator <name>', 'Orchestrator profile or node')
   .option('--json', 'Output in JSON format')
   .description('Show scheduling decision without executing')
   .action(async (prompt, options) => {
@@ -1292,6 +1265,9 @@ program
   .option('--expected-files <files>', 'Expected changed files (comma-separated)')
   .option('--allow-hosted', 'Allow routing to an authenticated hosted provider (NVIDIA, Anthropic, OpenAI, Google)')
   .option('--routing-mode <mode>', 'Routing policy mode: AUTO, NVIDIA, LOCAL_ONLY, HYBRID, PROVIDER_ONLY')
+  .option('--mode <mode>', 'Alias for --routing-mode')
+  .option('--node <id>', 'Target specific fleet node/computer (alias for --computer)')
+  .option('--orchestrator <name>', 'Orchestrator profile or node')
   .option('--json', 'Output in JSON format')
   .option('--full-verify', 'Build/test/lint/typecheck the whole repo instead of scoping to the workspace(s) the task touched')
   .description('Run a new task (alias for wa task run)')
@@ -1307,6 +1283,8 @@ program
         type: options.type as any,
         model: options.model,
         agent: options.agent,
+        computer: options.computer,
+        runtime: options.runtime,
         force: options.force,
         maxTurns: options.maxTurns ? Number(options.maxTurns) : undefined,
         preset: options.preset,
@@ -1387,7 +1365,7 @@ const historyCmd = new Command()
   .description('View command history (blocks)');
 
 historyCmd
-  .command('list')
+  .command('list', { isDefault: true })
   .description('List recent blocks')
   .option('--status <status>', 'Filter by status: running, success, failed, cancelled')
   .option('--command <substring>', 'Filter by command substring')
@@ -1915,13 +1893,37 @@ const configCmd = new Command()
   .name('config')
   .description('Show configuration');
 
+function redactConfigSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(redactConfigSecrets);
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (
+        (k === 'apiToken' ||
+          k === 'registrationToken' ||
+          /secret|token|password|api[_-]?key/i.test(k)) &&
+        typeof v === 'string' &&
+        v.length > 0
+      ) {
+        out[k] = '[REDACTED]';
+      } else {
+        out[k] = redactConfigSecrets(v);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
 configCmd
   .command('show')
   .description('Display current configuration')
   .action(async () => {
     const { createEngine } = await import('./engine.js');
     const engine = await createEngine();
-    console.log(JSON.stringify(engine.config, null, 2));
+    console.log(JSON.stringify(redactConfigSecrets(engine.config), null, 2));
   });
 
 program.addCommand(configCmd);
@@ -1936,6 +1938,9 @@ program
   .option('--local-only', 'Only run on local computers')
   .option('--allow-hosted', 'Allow this command to route to an authenticated hosted provider (NVIDIA, Anthropic, OpenAI, Google)')
   .option('--routing-mode <mode>', 'Routing policy mode: AUTO, NVIDIA, LOCAL_ONLY, HYBRID, PROVIDER_ONLY')
+  .option('--mode <mode>', 'Alias for --routing-mode')
+  .option('--node <id>', 'Target specific fleet node/computer (alias for --computer)')
+  .option('--orchestrator <name>', 'Orchestrator profile or node')
   .option('--json', 'Output in JSON format')
   .action(async (prompt, options) => {
     if (!options.model && !options.computer) {
@@ -1948,12 +1953,13 @@ program
         process.exit(0);
       }
     }
-    const routingMode = validateRoutingModeOption(options.routingMode);
+    const routingMode = validateRoutingModeOption(options.routingMode ?? options.mode);
     const { createEngine } = await import('./engine.js');
     const engine = await createEngine({ fastStartup: true });
     const { askCommand } = await import('./commands.js');
     const result = await askCommand(engine, prompt, {
       ...options,
+      computer: options.computer ?? options.node,
       routingMode,
     });
     if (result.output) {
@@ -2102,6 +2108,7 @@ async function launchInteractiveTui(
         }
       })
       .catch((err) => {
+        tui.attachBootstrapError?.(err);
         const msg = err instanceof Error ? err.message : String(err);
         void tui.submitCommand(`/status`).catch(() => {});
         if (process.env.WAZIR_DEBUG) {
@@ -2138,7 +2145,7 @@ async function launchInteractiveTui(
     await tui.submitCommand(String(options.resumeCommand));
   }
   if (typeof options.initialPrompt === 'string' && options.initialPrompt.trim()) {
-    await tui.launchJobFromPrompt(options.initialPrompt.trim());
+    await tui.submitCommand(options.initialPrompt.trim());
   }
   await tui.waitForExit();
 }
@@ -2226,6 +2233,26 @@ program
           : '/resume';
       await launchInteractiveTui({ ...options, resumeCommand: resumeCmd }, 'conversation');
       return;
+    }
+
+    // Fast-path `wa resume --list` directly from store without booting the full engine.
+    if (options.list && !options.json) {
+      const { createStore } = await import('./engine.js');
+      const { listConversationSessions } = await import('./tui/sessionStore.js');
+      const store = await createStore();
+      const sessions = await listConversationSessions(store, {
+        projectRoot: options.all ? undefined : projectRoot,
+      });
+      const fallbackSessions =
+        sessions.length === 0 && !options.all ? await listConversationSessions(store) : sessions;
+      if (fallbackSessions.length === 0) {
+        console.log('No saved conversation sessions found.');
+      } else {
+        for (const s of fallbackSessions) {
+          console.log(`${s.id}  ${s.updatedAt}  ${s.title ?? '(untitled)'}`);
+        }
+      }
+      process.exit(0);
     }
 
     // Deterministic non-TTY / --list / --json path (never hangs, never replays side effects).
@@ -2325,6 +2352,9 @@ program
   .option('-m, --model <name>', 'Pin a specific model for the session')
   .option('--agent <name>', 'Pin a specific coding agent for the session')
   .option('--routing-mode <mode>', 'Routing policy mode: AUTO, NVIDIA, LOCAL_ONLY, HYBRID, PROVIDER_ONLY')
+  .option('--mode <mode>', 'Alias for --routing-mode')
+  .option('--node <id>', 'Target specific fleet node/computer')
+  .option('--orchestrator <name>', 'Orchestrator profile or node')
   .option('--permissions <mode>', 'Permission mode: ask, auto, read-only')
   .option('--distribution <spec>', 'Weighted workload distribution (default: local:70,antigravity:15,codex:5)')
   .option('--theme <mode>', 'Color theme: auto, dark, light, mono')
@@ -2350,6 +2380,9 @@ program
   .option('-m, --model <name>', 'Pin a specific model for the session')
   .option('--agent <name>', 'Pin a specific coding agent for the session')
   .option('--routing-mode <mode>', 'Routing policy mode: AUTO, NVIDIA, LOCAL_ONLY, HYBRID, PROVIDER_ONLY')
+  .option('--mode <mode>', 'Alias for --routing-mode')
+  .option('--node <id>', 'Target specific fleet node/computer')
+  .option('--orchestrator <name>', 'Orchestrator profile or node')
   .option('--permissions <mode>', 'Permission mode: ask, auto, read-only')
   .option('--distribution <spec>', 'Weighted workload distribution (default: local:70,antigravity:15,codex:5)')
   .option('-C, --cd <dir>', 'Run inside the specified workspace directory')
@@ -3126,6 +3159,7 @@ fabricCmd
 
 program.addCommand(fabricCmd);
 registerConsolidatedCommands(program);
+registerOsCommands(program);
 registerControlCenterCommands(program);
 
 globalStartupProfiler.mark('cli.commands_registered');
@@ -3407,6 +3441,7 @@ export async function tryDispatchFastSubcommand(rawArgs: string[]): Promise<bool
   const tail = scanned.rest.slice(1);
 
   if (first === 'route') {
+    applyFastEnvOverrides(scanned.home, scanned.workspace);
     const { runFastRouteCli } = await import('./commands/shellCommand.js');
     const json = scanned.json || tail.includes('--json') || tail.includes('-j');
     const promptParts = tail.filter((arg) => arg !== '--json' && arg !== '-j');
@@ -3415,6 +3450,7 @@ export async function tryDispatchFastSubcommand(rawArgs: string[]): Promise<bool
   }
 
   if (first === 'latency') {
+    applyFastEnvOverrides(scanned.home, scanned.workspace);
     const { runFastLatencyCli } = await import('./commands/shellCommand.js');
     const json = scanned.json || tail.includes('--json') || tail.includes('-j');
     const reset = tail.includes('--reset');
@@ -3423,12 +3459,14 @@ export async function tryDispatchFastSubcommand(rawArgs: string[]): Promise<bool
   }
 
   if (first === 'debug') {
+    applyFastEnvOverrides(scanned.home, scanned.workspace);
     const { runFastDebugCli } = await import('./commands/shellCommand.js');
     process.exitCode = await runFastDebugCli(tail[0] ?? 'status');
     return true;
   }
 
   if (first === 'shell') {
+    applyFastEnvOverrides(scanned.home, scanned.workspace);
     const { registerShellAndMetaCommands } = await import('./commands/shellCommand.js');
     const fastProgram = new Command().name(invokedExecutableName);
     registerShellAndMetaCommands(fastProgram, CLI_VERSION);
@@ -3580,7 +3618,6 @@ if (isDirectCliEntrypoint) {
     }
     await handleRootConversationOrPrompt(rawArgs);
   })();
-  globalStartupProfiler.emitIfEnabled();
 }
 
 

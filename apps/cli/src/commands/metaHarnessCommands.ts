@@ -498,7 +498,7 @@ export async function qualifyMetaHarnessCommand(
   scope: 'all' | 'journeys' | 'faults' | 'acceptance' = 'all',
   options: { json?: boolean; detail?: boolean } = {},
 ): Promise<{ code: number; output: string }> {
-  const res = await svc.runQualification(scope);
+  const res = await svc.runQualification(scope, { detail: options.detail });
   const allPassed = res.acceptanceTests.every((t) => t.passed);
   if (options.json) {
     return {
@@ -514,5 +514,8 @@ export async function qualifyMetaHarnessCommand(
       ),
     };
   }
-  return { code: allPassed ? 0 : 1, output: res.renderedView };
+  return {
+    code: allPassed ? 0 : 1,
+    output: res.renderedView,
+  };
 }

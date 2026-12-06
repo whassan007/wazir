@@ -2,6 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isExecutableOnPath, resolveExecutable } from '@wazir/shared';
 
+const executableOnPathCache = new Map<string, boolean>();
+let executableOnPathCacheEnv = process.env.PATH ?? '';
+
+function isExecutableOnPathMemoized(command: string): boolean {
+  const currentPath = process.env.PATH ?? '';
+  if (currentPath !== executableOnPathCacheEnv) {
+    executableOnPathCache.clear();
+    executableOnPathCacheEnv = currentPath;
+  }
+  const cached = executableOnPathCache.get(command);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const result = isExecutableOnPath(command);
+  executableOnPathCache.set(command, result);
+  return result;
+}
+
 export type ShellInputMode = 'shell' | 'ai' | 'ambiguous' | 'control' | 'wazir';
 export type ShellRoutingMode = 'auto' | 'shell' | 'ai';
 
@@ -352,6 +370,11 @@ export function classifyShellInput(
     return { mode: 'shell', explicit: false, command: trimmed, reason: `known shell command '${firstToken}'`, requiresConfirmation: false };
   }
 
+  // Check if firstToken is an executable actually installed on PATH before falling back to NL heuristics
+  if (isExecutableOnPathMemoized(firstToken)) {
+    return { mode: 'shell', explicit: false, command: trimmed, reason: `executable '${firstToken}' found on PATH`, requiresConfirmation: false };
+  }
+
   // Clear natural-language requests (question mark suffix, conversational lead verb, or >= 3 words)
   if (trimmed.endsWith('?') || NATURAL_LANGUAGE_VERBS.has(firstLower) || tokens.length >= 3) {
     return {
@@ -361,11 +384,6 @@ export function classifyShellInput(
       reason: 'natural-language instruction',
       requiresConfirmation: DESTRUCTIVE_AI_KEYWORDS.test(trimmed),
     };
-  }
-
-  // Check if firstToken is an executable actually installed on PATH
-  if (isExecutableOnPath(firstToken)) {
-    return { mode: 'shell', explicit: false, command: trimmed, reason: `executable '${firstToken}' found on PATH`, requiresConfirmation: false };
   }
 
   // Short unknown 1- or 2-token input that is neither a known command/executable nor a clear NL sentence is marked ambiguous

@@ -356,15 +356,15 @@ export function renderExecutionView(
 // ============================================================================
 
 export function renderQualificationView(
-  journeysInput: UserJourneyResult[] | MandatoryUserJourneysReport,
+  journeysInput: UserJourneyResult[] | MandatoryUserJourneysReport | undefined = [],
   acceptanceTests: AcceptanceTestRecord[] = [],
-  faultsInput: FaultScenarioResult[] | ControlledFaultInjectionReport = [],
+  faultsInput: FaultScenarioResult[] | ControlledFaultInjectionReport | undefined = [],
   repairs: AutonomousRepairRecord[] = [],
   opts: ProgressiveViewOptions = {},
 ): string {
   const detail = opts.detail === true;
-  const journeys = Array.isArray(journeysInput) ? journeysInput : journeysInput.journeys;
-  const faults = Array.isArray(faultsInput) ? faultsInput : faultsInput.results;
+  const journeys = Array.isArray(journeysInput) ? journeysInput : (journeysInput?.journeys ?? []);
+  const faults = Array.isArray(faultsInput) ? faultsInput : (faultsInput?.results ?? []);
 
   const journeysPassed = journeys.filter((j) => j.passed).length;
   const testsPassed = acceptanceTests.filter((t) => t.passed).length;

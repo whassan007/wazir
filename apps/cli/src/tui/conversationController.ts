@@ -47,6 +47,41 @@ const execFileAsync = promisify(execFile);
 
 export type PermissionMode = 'ask' | 'auto' | 'read-only';
 
+export type ExecutionMode =
+  | 'direct'
+  | 'auto'
+  | 'fast'
+  | 'cost-optimized'
+  | 'quality-optimized'
+  | 'local-only'
+  | 'cloud-only'
+  | 'hybrid'
+  | 'orchestrated'
+  | 'distributed';
+
+export type OrchestratorName =
+  | 'none'
+  | 'auto'
+  | 'wazir'
+  | 'deepseek'
+  | 'gemini'
+  | 'codex'
+  | 'claude'
+  | 'qwen';
+
+export interface LastActualExecution {
+  modelId: string;
+  provider: string;
+  runtime: string;
+  node: string;
+  ttftMs?: number;
+  durationMs?: number;
+  tps?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  mode: string;
+}
+
 export type InteractiveOverlayKind = 'model' | 'permissions' | 'resume' | 'palette';
 
 export interface InteractiveOverlayState {
@@ -87,8 +122,12 @@ export interface ConversationControllerInit {
   projectRoot: string;
   permissionMode?: PermissionMode;
   routingMode?: RoutingMode;
+  executionMode?: ExecutionMode;
   selectedModelId?: string;
+  selectedNodeId?: string;
+  selectedRuntimeId?: string;
   selectedAgentId?: string;
+  orchestratorName?: OrchestratorName | string;
   distributionSpec?: string;
 }
 
@@ -107,12 +146,21 @@ function formatModelWithProvider(id: string, provider?: string): string {
 export class ConversationController {
   sessionId: string;
   workspaceRoot: string;
+  shellCwd: string;
+  previousShellCwd: string;
+  shellEnv: Record<string, string | undefined>;
+  shellRoutingMode: 'auto' | 'shell' | 'ai' = 'auto';
   workspaceName: string;
   gitBranch?: string;
   permissionMode: PermissionMode;
   routingMode?: RoutingMode;
+  executionMode: ExecutionMode;
   selectedModelId?: string;
+  selectedNodeId?: string;
+  selectedRuntimeId?: string;
   selectedAgentId?: string;
+  orchestratorName: string;
+  lastActualExecution?: LastActualExecution;
   distributionSpec?: string;
   ascii: boolean;
 
@@ -136,12 +184,19 @@ export class ConversationController {
   constructor(init: ConversationControllerInit & { ascii?: boolean }) {
     this.sessionId = init.sessionId;
     this.workspaceRoot = path.resolve(init.projectRoot);
+    this.shellCwd = this.workspaceRoot;
+    this.previousShellCwd = this.workspaceRoot;
+    this.shellEnv = { ...process.env, PWD: this.shellCwd, OLDPWD: this.previousShellCwd };
     this.workspaceName = path.basename(this.workspaceRoot) || 'workspace';
     this.gitBranch = detectGitBranch(this.workspaceRoot);
     this.permissionMode = init.permissionMode ?? 'ask';
     this.routingMode = init.routingMode;
+    this.executionMode = init.executionMode ?? (init.selectedModelId ? 'direct' : 'auto');
     this.selectedModelId = init.selectedModelId;
+    this.selectedNodeId = init.selectedNodeId;
+    this.selectedRuntimeId = init.selectedRuntimeId;
     this.selectedAgentId = init.selectedAgentId;
+    this.orchestratorName = init.orchestratorName ?? 'auto';
     this.distributionSpec = init.distributionSpec;
     this.ascii = Boolean(init.ascii || process.env.WAZIR_ASCII === '1' || process.env.WAZIR_UNICODE === '0');
     this.createdAt = new Date().toISOString();
@@ -149,8 +204,18 @@ export class ConversationController {
   }
 
   refreshWorkspaceMeta(projectRoot?: string): void {
-    if (projectRoot) {
+    if (projectRoot && !this.shellCwd) {
       this.workspaceRoot = path.resolve(projectRoot);
+      this.shellCwd = this.workspaceRoot;
+      this.previousShellCwd = this.workspaceRoot;
+      this.shellEnv.PWD = this.shellCwd;
+      this.shellEnv.OLDPWD = this.previousShellCwd;
+    } else if (projectRoot && this.shellCwd === this.workspaceRoot) {
+      this.workspaceRoot = path.resolve(projectRoot);
+      this.shellCwd = this.workspaceRoot;
+      this.previousShellCwd = this.workspaceRoot;
+      this.shellEnv.PWD = this.shellCwd;
+      this.shellEnv.OLDPWD = this.previousShellCwd;
     }
     this.workspaceName = path.basename(this.workspaceRoot) || 'workspace';
     this.gitBranch = detectGitBranch(this.workspaceRoot);
@@ -181,7 +246,8 @@ export class ConversationController {
     }
     if (this.selectedModelId) {
       const m = engine.models?.get?.(this.selectedModelId);
-      return m ? formatModelWithProvider(m.id, m.provider) : this.selectedModelId;
+      const base = m ? formatModelWithProvider(m.id, m.provider) : this.selectedModelId;
+      return this.selectedNodeId ? `${base} ${bullet} ${this.selectedNodeId}` : base;
     }
     const readyModels = engine.models?.list?.().filter((m) => !m.embedding) ?? [];
     const extAgents = engine.agents?.list?.().filter((a) => a.source === 'external') ?? [];
@@ -574,7 +640,12 @@ export class ConversationController {
       distributionSpec: this.distributionSpec,
       turns: this.turns.slice(-120),
       jobs: this.jobRefs.slice(-40),
-    };
+      ...(this.executionMode ? { executionMode: this.executionMode } : {}),
+      ...(this.selectedNodeId ? { selectedNodeId: this.selectedNodeId } : {}),
+      ...(this.selectedRuntimeId ? { selectedRuntimeId: this.selectedRuntimeId } : {}),
+      ...(this.orchestratorName ? { orchestratorName: this.orchestratorName } : {}),
+      ...(this.lastActualExecution ? { lastActualExecution: this.lastActualExecution } : {}),
+    } as ConversationSessionRecord;
   }
 
   async persist(engine: RookEngine): Promise<void> {
@@ -624,6 +695,18 @@ export class ConversationController {
     if (record.selectedAgentId !== undefined) this.selectedAgentId = record.selectedAgentId;
     if (record.routingMode !== undefined) this.routingMode = record.routingMode;
     if (record.permissionMode !== undefined) this.permissionMode = record.permissionMode;
+    const ext = record as ConversationSessionRecord & {
+      executionMode?: ExecutionMode;
+      selectedNodeId?: string;
+      selectedRuntimeId?: string;
+      orchestratorName?: string;
+      lastActualExecution?: LastActualExecution;
+    };
+    if (ext.executionMode !== undefined) this.executionMode = ext.executionMode;
+    if (ext.selectedNodeId !== undefined) this.selectedNodeId = ext.selectedNodeId;
+    if (ext.selectedRuntimeId !== undefined) this.selectedRuntimeId = ext.selectedRuntimeId;
+    if (ext.orchestratorName !== undefined) this.orchestratorName = ext.orchestratorName;
+    if (ext.lastActualExecution !== undefined) this.lastActualExecution = ext.lastActualExecution;
     this.turns = [...record.turns];
     this.jobRefs = [...record.jobs];
 
@@ -688,9 +771,18 @@ export class ConversationController {
     const g = theme.glyphs;
     return [
       `${theme.bold('Commands')}`,
-      `  ${theme.code('/model [id|auto]')}          Select or pin a model or external agent (${theme.muted('searchable on TTY')})`,
-      `  ${theme.code('/permissions [mode]')}       Switch permission mode: ${theme.code('ask')} ${g.bullet} ${theme.code('auto')} ${g.bullet} ${theme.code('read-only')}`,
-      `  ${theme.code('/status')}                   Inspect workspace, routing, 70/15/5 distribution, capabilities & usage`,
+      `  ${theme.code('/model [node:id|auto]')}     Select/pin a model or external agent (${theme.muted('Alt+M or [M] on TTY')})`,
+      `  ${theme.code('/models [refresh]')}         List discovered models across all nodes (or refresh inventory)`,
+      `  ${theme.code('/load <id> [--node <n>]')}   Load a model on its target node/runtime`,
+      `  ${theme.code('/unload <id> [--node <n>]')} Unload a model from memory`,
+      `  ${theme.code('/route [policy]')}           Set routing policy (${theme.code('auto')}, ${theme.code('fast')}, ${theme.code('local-only')}, ${theme.code('hybrid')}, ...)`,
+      `  ${theme.code('/mode [mode]')}              Set execution mode (${theme.code('direct')}, ${theme.code('auto')}, ${theme.code('orchestrated')}, ${theme.code('distributed')}, ...)`,
+      `  ${theme.code('/orchestrator [name]')}      Set orchestrator (${theme.code('none')}, ${theme.code('auto')}, ${theme.code('wazir')}, ${theme.code('deepseek')}, ${theme.code('gemini')}, ...)`,
+      `  ${theme.code('/node [id|local|auto]')}     Pin or clear target hardware node`,
+      `  ${theme.code('/ps')}                       Show live loaded/running models across connected nodes`,
+      `  ${theme.code('/permissions [mode]')}       Switch permission mode: ${theme.code('ask')} ${g.bullet} ${theme.code('auto')} ${g.bullet} ${theme.code('read-only')} (${theme.code('/perm')})`,
+      `  ${theme.code('/status')}                   Inspect workspace, routing, execution mode, last response & usage`,
+      `  ${theme.code('/fanout <t1> | <t2>')}       Run parallel tasks across fleet (${theme.code('/parallel')}, ${theme.code('/p')})`,
       `  ${theme.code('/diff [path]')}              Show git working-tree changes as a unified diff`,
       `  ${theme.code('/init [--force]')}           Generate a concise AGENTS.md guide for this workspace`,
       `  ${theme.code('/compact')}                  Compact older conversation turns to free context window`,
@@ -698,14 +790,16 @@ export class ConversationController {
       `  ${theme.code('/resume [id|--last]')}       Resume a saved conversation session without replaying side effects`,
       `  ${theme.code('/clear')}                    Clear visible transcript and start a fresh turn context`,
       `  ${theme.code('/fleet')}                    Open the multi-agent Fleet Mission Control dashboard`,
+      `  ${theme.code('/refresh')}                  Refresh runtimes and model inventory`,
       `  ${theme.code('/logs')} ${g.bullet} ${theme.code('/doctor')}            Expand detailed tool logs or run runtime diagnostics`,
       `  ${theme.code('/approve')} ${g.bullet} ${theme.code('/deny')}          Approve or deny a pending policy request`,
       `  ${theme.code('/steer <msg>')} ${g.bullet} ${theme.code('/queue <msg>')} Steer the active run or queue a follow-up request`,
-      `  ${theme.code('/exit')}                     Exit Wazir cleanly`,
+      `  ${theme.code('/help')} ${g.bullet} ${theme.code('/?')} ${g.bullet} ${theme.code('/exit')}      Show help or exit Wazir cleanly`,
       '',
       `${theme.bold('Composer & Shortcuts')}`,
       `  ${theme.code('@path/to/file')}             Attach workspace file context with fuzzy completion`,
       `  ${theme.code('!<command>')}                Run an inline shell command in the project root`,
+      `  ${theme.code('Alt+M')} / ${theme.code('[M]')}               Open interactive Model Selector (conversation / dashboard)`,
       `  ${theme.code('Ctrl+J')} / ${theme.code('Alt+Enter')}        Insert a newline (also ${theme.code('Shift+Enter')} or trailing ${theme.code('\\')} + ${theme.code('Enter')})`,
       `  ${theme.code('Tab')}                       Accept ${theme.code('/')} or ${theme.code('@')} completion, or focus a pending approval`,
       `  ${theme.code('Ctrl+P')}                    Open searchable Quick Actions palette`,
@@ -730,16 +824,24 @@ export class ConversationController {
     const routingMode = this.routingMode ?? (engine.config.routing?.mode?.toUpperCase() ?? 'AUTO');
     const userTurnCount = this.turns.filter((m) => m.role === 'user').length;
 
+    const lastExecLine = this.lastActualExecution
+      ? `  Last Execution: ${this.lastActualExecution.modelId} (${this.lastActualExecution.provider}/${this.lastActualExecution.runtime} @ ${this.lastActualExecution.node}, mode=${this.lastActualExecution.mode}${this.lastActualExecution.ttftMs != null ? `, ttft=${this.lastActualExecution.ttftMs}ms` : ''}${this.lastActualExecution.durationMs != null ? `, ${this.lastActualExecution.durationMs}ms` : ''}${this.lastActualExecution.tps != null ? `, ${this.lastActualExecution.tps.toFixed(1)} tok/s` : ''})`
+      : `  Last Execution: none`;
+
     return [
       `${theme.bold('Session Status')}`,
       `  Workspace:      ${this.workspaceRoot}${this.gitBranch ? ` (${this.gitBranch})` : ''}`,
       `  Session:        ${this.sessionId} (${userTurnCount} user turn${userTurnCount === 1 ? '' : 's'})`,
       `  Model / Agent:  ${this.formatModelSummary(engine)}`,
+      `  Execution Mode: ${this.executionMode}`,
+      `  Orchestrator:   ${this.orchestratorName}`,
+      `  Target Node:    ${this.selectedNodeId ?? 'auto'}${this.selectedRuntimeId ? ` (runtime=${this.selectedRuntimeId})` : ''}`,
       `  Routing:        ${routingMode}`,
       `  Distribution:   ${formatWorkloadDistribution(dist)}`,
       `  Permissions:    ${this.permissionMode} ${g.bullet} sandbox: ${sb.mode !== 'none' ? `${sb.mode} (active)` : `unavailable (${sb.reason ?? 'fallback'})`}`,
       `  Capabilities:   secrets=${secretBackend} ${g.bullet} pty=${ptyOk ? 'node-pty (native)' : 'pipe-fallback (degraded)'}`,
       `  Inventory:      ${computers.length} computer(s) ${g.bullet} ${models.length} model(s) ${g.bullet} external agents: ${extAgents.length ? extAgents.join(', ') : 'none'}`,
+      lastExecLine,
       `  Usage:          ${formatUsageAndCost(usage, costUsd)}`,
     ].join('\n');
   }

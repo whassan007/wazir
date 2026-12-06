@@ -985,6 +985,12 @@ export interface StagedUpdateDescriptor {
   sha256: string;
 }
 
+export interface QualificationHookResult {
+  ok: boolean;
+  verdict: 'PASS' | 'FAIL' | 'WARN';
+  message?: string;
+}
+
 export interface UpdateDependencies extends ActiveTaskDetectorOptions {
   releases?: (channel: UpdateConfig['channel']) => Promise<GitHubRelease[]>;
   download?: (release: GitHubRelease, method: string) => Promise<{ path: string; artifact: { name: string }; sha256: string }>;
@@ -995,6 +1001,8 @@ export interface UpdateDependencies extends ActiveTaskDetectorOptions {
   prefix?: string;
   install?: (staged: StagedUpdateDescriptor) => void | Promise<void>;
   apply?: (staged: StagedUpdateDescriptor) => void | Promise<void>;
+  preActivationShahCheck?: (staged: StagedUpdateDescriptor) => QualificationHookResult | Promise<QualificationHookResult>;
+  postInstallFilCheck?: (staged: StagedUpdateDescriptor) => QualificationHookResult | Promise<QualificationHookResult>;
 }
 
 export interface CheckForUpdatesOptions extends ActiveTaskDetectorOptions {
@@ -1015,6 +1023,8 @@ export interface ApplyStagedUpdateOptions extends ActiveTaskDetectorOptions {
   prefix?: string;
   install?: (staged: StagedUpdateDescriptor) => void | Promise<void>;
   apply?: (staged: StagedUpdateDescriptor) => void | Promise<void>;
+  preActivationShahCheck?: (staged: StagedUpdateDescriptor) => QualificationHookResult | Promise<QualificationHookResult>;
+  postInstallFilCheck?: (staged: StagedUpdateDescriptor) => QualificationHookResult | Promise<QualificationHookResult>;
 }
 
 export type UpdateServiceOptions = UpdateDependencies;
@@ -1523,6 +1533,32 @@ export async function rollbackUpdate(options?: ActiveTaskDetectorOptions & { for
     const method = detectInstallMethod();
     if (method !== 'standalone-binary' && method !== 'npm') {
       return record('ACTION_REQUIRED', version, { installMethod: method, message: actionRequired(method) });
+    }
+    if (method === 'standalone-binary') {
+      const backups = path.join(updateDir());
+      const files = existsSync(backups) ? await (await import('node:fs/promises')).readdir(backups).catch(() => [] as string[]) : [];
+      const candidates = files.filter((file) => file.startsWith('standalone-')).sort().reverse();
+      const backup = candidates[0] ? path.join(backups, candidates[0]) : '';
+      const match = backup ? /^standalone-v?(\d+\.\d+\.\d+)-/.exec(path.basename(backup)) : null;
+      if (!match || !backup || !existsSync(backup)) {
+        return record('ACTION_REQUIRED', version, { installMethod: method, message: 'No verified standalone rollback binary is available.' });
+      }
+    } else {
+      const prefix = await npmGlobalPrefix();
+      const backups = path.join(updateDir(), 'backups');
+      if (!prefix || !existsSync(backups)) {
+        return record('ACTION_REQUIRED', version, { installMethod: method, message: 'No verified npm rollback package is available.' });
+      }
+      const files = await (await import('node:fs/promises')).readdir(backups).catch(() => [] as string[]);
+      const candidates = files.filter((file) => file.startsWith('npm-')).sort().reverse();
+      const backup = candidates[0] ? path.join(backups, candidates[0]) : '';
+      if (!backup || !existsSync(backup)) {
+        return record('ACTION_REQUIRED', version, { installMethod: method, message: 'No verified npm rollback package is available.' });
+      }
+      const match = /^npm-v?(\d+\.\d+\.\d+)/.exec(path.basename(backup));
+      if (!match) {
+        return record('ACTION_REQUIRED', version, { installMethod: method, message: 'Rollback backup version cannot be verified.' });
+      }
     }
     if (!options?.force) {
       const activeWork = await inspectActiveWork(options);

@@ -2,7 +2,10 @@ import readline from 'node:readline';
 import { missionHeader, classifyModelReadiness } from './missionControl.js';
 import { admissibleHardwareComputers } from './admissibleHardwareComputers.js';
 import { answerLocalUtilityQuestion } from './localUtilityAnswers.js';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { withScopedRejectionHandler } from '../crashHandler.js';
 import {
@@ -22,7 +25,9 @@ import {
   type SubmissionSource,
   type PromptBreakdown,
   ModelLifecycleService,
+  PolicyEngine,
   assembleSearchNodeInspection,
+  classifyWithFastOrchestrator,
 } from '@wazir/core';
 import type { RookEngine } from '../engine.js';
 import { createStore, refreshRuntime } from '../engine.js';
@@ -1119,6 +1124,7 @@ export class FleetTui {
   private keypressListener?: (ch: string | undefined, key?: readline.Key) => void;
   private inputListener?: (data: Buffer | string) => void;
   private stdinEndListener?: () => void;
+  private activeCommandPromise?: Promise<void>;
   private stdinErrorListener?: (err: Error) => void;
   private outErrorHandler?: (err: Error) => void;
 
@@ -1313,7 +1319,7 @@ export class FleetTui {
         ch === '\x1b[Z' ||
         key?.sequence === '\x1b[Z';
 
-      if (isTab) {
+      if (isTab && !this.modelSelector?.isOpen) {
         if (typeof (key as any)?.preventDefault === 'function') {
           (key as any).preventDefault();
         }
@@ -1349,7 +1355,17 @@ export class FleetTui {
     // Without this the TUI sat in waitForExit() forever — a piped command hung until
     // killed. Graceful exit here mirrors what Ctrl+C / 'q' / /exit do on a TTY.
     this.stdinEndListener = () => {
-      if (this.isRunning) this.stop('eof');
+      const finish = () => {
+        if (this.isRunning) this.stop('eof');
+      };
+      if (this.activeCommandPromise) {
+        void Promise.race([
+          this.activeCommandPromise.catch(() => undefined),
+          new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
+        ]).finally(finish);
+      } else {
+        finish();
+      }
     };
     inStream.once('end', this.stdinEndListener);
 
@@ -1477,7 +1493,11 @@ export class FleetTui {
       permissionSummary: this.conversation.formatPermissionSummary(),
       model: modelLabel,
     });
-    if (this.presentationMode === 'conversation' && this.conversation.turns.length === 0) {
+    if (
+      this.presentationMode === 'conversation' &&
+      this.conversation.turns.length === 0 &&
+      !(this.conversationRenderer as any).hasDurableOutput?.()
+    ) {
       this.conversationRenderer.clearScreenAndRestart();
     }
     this.bindEngineSubscriptions();
@@ -1496,6 +1516,32 @@ export class FleetTui {
     } else if (this.engine.lifecycle) {
       await this.handleStartupModelReadiness();
     }
+    this.draw();
+  }
+
+  attachBootstrapError(err: unknown): void {
+    const msg = err instanceof Error ? err.message : String(err);
+    this.statusMessage = `Bootstrap failed: ${msg}`;
+    if (this.presentationMode === 'conversation') {
+      this.conversationRenderer.append(`✗ Provider bootstrap failed: ${msg}`);
+    }
+    this.pendingBootstrapPrompts.splice(0, this.pendingBootstrapPrompts.length);
+    this.draw();
+  }
+
+  private openModelSelector(initialView: 'models' | 'modes' = 'models'): void {
+    const pref = this.engine.modelPreferences?.getEffectivePreference?.();
+    const items = this.buildModelSelectorItems();
+    const { deviceSummary, runtimeSummary } = this.getSelectorDeviceAndRuntimeSummary();
+    this.modelSelector = new ModelSelectorController({
+      initialMode: pref?.mode ?? 'auto',
+      initialModelId: pref?.modelId ?? this.selectedModelId,
+      initialEffort: pref?.reasoningEffort ?? 'medium',
+      initialView,
+      models: items,
+      deviceSummary,
+      runtimeSummary,
+    });
     this.draw();
   }
 
@@ -1637,7 +1683,7 @@ export class FleetTui {
     // either genuinely multi-line or long enough to match the bracketed-paste
     // size threshold (see handlePastedText's isLarge check).
     if (!keyStr.startsWith('\x1b') && keyStr.length > 1 && (hasInternalLineBreak(keyStr) || keyStr.length >= 200)) {
-      if (!this.screen.isTTY() && hasInternalLineBreak(keyStr) && keyStr.length < 200) {
+      if (keyStr.length < 200 && (keyStr.includes('\r') || keyStr.includes('\n'))) {
         const lines = keyStr.split(/\r\n|\r|\n/);
         void (async () => {
           for (const line of lines) {
@@ -1657,6 +1703,13 @@ export class FleetTui {
     if ((keyObj.ctrl && (keyName === 'c' || keyName === 'C')) || keyStr === '\u0003') {
       const now = Date.now();
       const active = this.getAgents().some((agent) => agent.status === 'running' || agent.status === 'retry');
+      if (!active && this.inputBuffer.length > 0) {
+        this.inputBuffer = '';
+        this.inputCursor = 0;
+        this.statusMessage = 'Cleared draft. Press Ctrl+C again to exit.';
+        this.draw();
+        return;
+      }
       if (active && now - this.lastInterruptAt > 1500) {
         this.lastInterruptAt = now;
         if (this.currentJob) void this.engine.orchestrator.cancelJob(this.currentJob.id).catch(() => undefined);
@@ -1670,7 +1723,14 @@ export class FleetTui {
 
     // Interactive Model Selector Modal routing
     if (this.modelSelector && this.modelSelector.isOpen) {
-      const keyForSelector = keyName || keyStr;
+      const keyForSelector =
+        keyObj.ctrl && keyName
+          ? `ctrl+${keyName.toLowerCase()}`
+          : keyName === 'space'
+            ? ' '
+            : keyStr.length === 1 && !keyObj.ctrl && !keyObj.meta
+              ? keyStr
+              : keyName || keyStr;
       const action = this.modelSelector.handleKey(keyForSelector);
       if (action.type === 'select') {
         const isStrict = action.mode === 'custom' || (action.mode === 'local' && !!action.modelId);
@@ -2399,7 +2459,7 @@ export class FleetTui {
     }
 
     // 11. '?' for Help (§3) when input buffer is empty
-    if ((keyName === '?' || keyStr === '?') && this.inputBuffer.length === 0) {
+    if ((keyName === '?' || keyStr === '?') && this.inputBuffer.length === 0 && this.focusedPane !== 'prompt') {
       this.currentView = this.currentView === 'help' ? 'fleet' : 'help';
       this.statusMessage = this.currentView === 'help'
         ? 'Showing keyboard shortcuts & command reference. Press Esc or ? to return.'
@@ -2499,6 +2559,10 @@ export class FleetTui {
         this.sidebarMode = this.sidebarMode === 'hidden' ? 'full' : this.sidebarMode === 'full' ? 'focused' : 'hidden';
         this.statusMessage = `Sidebar: ${this.sidebarMode.toUpperCase()}`;
         this.draw();
+        return;
+      }
+      if ((keyStr === 'm' || keyStr === 'M') && !keyObj.ctrl && !keyObj.meta) {
+        this.openModelSelector('models');
         return;
       }
     }
@@ -3421,6 +3485,11 @@ export class FleetTui {
     const cols = this.screen.getSize().columns;
     const theme = this.conversationRenderer.getTheme();
 
+    if ((keyObj.meta && keyName.toLowerCase() === 'm') || keyStr === '\x1bm') {
+      this.openModelSelector('models');
+      return;
+    }
+
     // 1. Searchable interactive overlay (/model, /permissions, /resume, Ctrl+P palette)
     if (this.conversation.overlay) {
       if (key === '\u001b' || key === '\x1b' || keyName === 'escape') {
@@ -4086,6 +4155,18 @@ export class FleetTui {
    * Submits a user command or task prompt with strict deduplication and provenance tracking.
    */
   async submitCommand(cmdOrSubmission: string | InteractiveSubmission): Promise<void> {
+    const p = this.submitCommandInner(cmdOrSubmission);
+    this.activeCommandPromise = p;
+    try {
+      await p;
+    } finally {
+      if (this.activeCommandPromise === p) {
+        this.activeCommandPromise = undefined;
+      }
+    }
+  }
+
+  private async submitCommandInner(cmdOrSubmission: string | InteractiveSubmission): Promise<void> {
     const submission: InteractiveSubmission =
       typeof cmdOrSubmission === 'string'
         ? {
@@ -4145,7 +4226,7 @@ export class FleetTui {
       this.draw();
       return;
     }
-    if (trimmed === '/help' && this.presentationMode === 'conversation') {
+    if ((trimmed === '/help' || trimmed === '/?') && this.presentationMode === 'conversation') {
       const theme = this.conversationRenderer.getTheme();
       this.conversationRenderer.append(this.conversation.formatHelpText(theme));
       this.draw();
@@ -4197,8 +4278,8 @@ export class FleetTui {
         return;
       }
 
-      if (trimmed === '/permissions' || trimmed.startsWith('/permissions ')) {
-        const arg = trimmed.slice(12).trim().toLowerCase();
+      if (trimmed === '/permissions' || trimmed.startsWith('/permissions ') || trimmed === '/perm' || trimmed.startsWith('/perm ')) {
+        const arg = trimmed.replace(/^\/(permissions|perm)\s*/, '').trim().toLowerCase();
         if (!arg) {
           if (this.screen.isTTY()) {
             this.conversation.openPermissionsOverlay();
@@ -4498,7 +4579,7 @@ export class FleetTui {
       }
     }
 
-    if (trimmed === '/help') {
+    if (trimmed === '/help' || trimmed === '/?') {
       this.currentView = 'help';
       this.applyCommandFeedback('/help');
       this.draw();
@@ -4709,41 +4790,295 @@ export class FleetTui {
       return;
     }
 
+    if (trimmed === '/models' || trimmed.startsWith('/models ')) {
+      const arg = trimmed.slice(7).trim().toLowerCase();
+      if (arg === 'refresh') {
+        this.statusMessage = 'Refreshing model inventory...';
+        this.draw();
+        await this.engine.lifecycle?.discoverAndReconcile?.().catch(() => undefined);
+      }
+      const items = this.buildModelSelectorItems();
+      const lines = items.length === 0
+        ? ['No models discovered. Use /refresh or /launch lmstudio to connect a runtime.']
+        : [
+            'Model | Runtime/Provider | Node | State | Context | RAM',
+            ...items.map((item) => {
+              const state = item.statusLabel ?? (item.loaded ? 'Loaded' : item.available ? 'Installed' : 'Unavailable');
+              const ctx = item.contextMax ? `${Math.round(item.contextMax / 1024)}k` : '-';
+              const ram = item.memoryGB ? `${item.memoryGB}GB` : '-';
+              return `${item.modelId} | ${item.runtimeName ?? item.provider} | ${item.deviceLabel ?? '-'} | ${state} | ${ctx} | ${ram}`;
+            }),
+          ];
+      const out = lines.join('\n');
+      this.statusMessage = `Discovered ${items.length} model instance(s).`;
+      if (this.presentationMode === 'conversation') {
+        this.conversationRenderer.append(out);
+      } else {
+        this.statusMessage = out.split('\n').slice(0, 3).join(' | ');
+      }
+      this.draw();
+      return;
+    }
+
+    if (trimmed === '/ps') {
+      const models = this.engine.models?.list?.() ?? [];
+      const loadedLines: string[] = [];
+      for (const m of models) {
+        const instances = this.engine.models?.instancesOf?.(m.id) ?? [];
+        for (const inst of instances) {
+          if (inst.loaded || inst.state === 'LOADED') {
+            loadedLines.push(`${m.id} | ${inst.runtimeId ?? m.provider} | ${inst.computerId ?? 'local'} | LOADED`);
+          }
+        }
+      }
+      const out = loadedLines.length > 0
+        ? ['Model | Runtime | Node | State', ...loadedLines].join('\n')
+        : 'No models currently loaded in memory across connected nodes.';
+      this.statusMessage = loadedLines.length > 0 ? `${loadedLines.length} loaded model(s).` : out;
+      if (this.presentationMode === 'conversation') {
+        this.conversationRenderer.append(out);
+      }
+      this.draw();
+      return;
+    }
+
+    if (trimmed === '/refresh') {
+      this.statusMessage = 'Refreshing runtimes and model inventory...';
+      this.draw();
+      await this.engine.lifecycle?.discoverAndReconcile?.().catch(() => undefined);
+      const count = this.engine.models?.list?.().length ?? 0;
+      this.statusMessage = `Refreshed inventory: ${count} model(s) discovered.`;
+      if (this.presentationMode === 'conversation') {
+        this.conversationRenderer.append(this.statusMessage);
+      }
+      this.draw();
+      return;
+    }
+
+    if (trimmed.startsWith('/load ')) {
+      const tokens = trimmed.slice(6).trim().split(/\s+/).filter(Boolean);
+      const modelId = tokens[0];
+      let nodeId: string | undefined;
+      let contextSize: number | undefined;
+      for (let i = 1; i < tokens.length; i++) {
+        if (tokens[i] === '--node' && tokens[i + 1]) {
+          nodeId = tokens[++i];
+        } else if (tokens[i] === '--context' && tokens[i + 1]) {
+          const parsed = Number(tokens[++i]);
+          if (Number.isFinite(parsed) && parsed > 0) contextSize = parsed;
+        }
+      }
+      if (!modelId) {
+        this.statusMessage = 'Usage: /load <modelId> [--node <id>] [--context <n>]';
+        this.draw();
+        return;
+      }
+      this.statusMessage = `Loading ${modelId}${nodeId ? ` on ${nodeId}` : ''}...`;
+      if (this.presentationMode === 'conversation') {
+        this.conversationRenderer.append(this.statusMessage);
+      }
+      this.draw();
+      try {
+        const lifecycle = this.engine.lifecycle as any;
+        if (typeof lifecycle?.load === 'function') {
+          await lifecycle.load(modelId, { computerId: nodeId, contextSize });
+          this.statusMessage = `Loaded ${modelId}${nodeId ? ` on ${nodeId}` : ''}.`;
+        } else if (typeof lifecycle?.selectAndPrepareLocalModel === 'function') {
+          await lifecycle.selectAndPrepareLocalModel(modelId, { loadNow: true, computerId: nodeId, contextSize });
+          this.statusMessage = `Loaded ${modelId}${nodeId ? ` on ${nodeId}` : ''}.`;
+        } else {
+          this.statusMessage = 'Model lifecycle load() is not available on this engine.';
+        }
+      } catch (err) {
+        this.statusMessage = `Failed to load ${modelId}: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      if (this.presentationMode === 'conversation') {
+        this.conversationRenderer.append(this.statusMessage);
+      }
+      this.draw();
+      return;
+    }
+
+    if (trimmed.startsWith('/unload ')) {
+      const tokens = trimmed.slice(8).trim().split(/\s+/).filter(Boolean);
+      const modelId = tokens[0];
+      let nodeId: string | undefined;
+      let drain = false;
+      for (let i = 1; i < tokens.length; i++) {
+        if (tokens[i] === '--node' && tokens[i + 1]) {
+          nodeId = tokens[++i];
+        } else if (tokens[i] === '--drain') {
+          drain = true;
+        }
+      }
+      if (!modelId) {
+        this.statusMessage = 'Usage: /unload <modelId> [--node <id>] [--drain]';
+        this.draw();
+        return;
+      }
+      try {
+        const lifecycle = this.engine.lifecycle as any;
+        if (typeof lifecycle?.unload === 'function') {
+          const res = await lifecycle.unload(modelId, { computerId: nodeId, drain });
+          this.statusMessage = res?.message ?? `Unloaded ${modelId}${nodeId ? ` from ${nodeId}` : ''}.`;
+        } else {
+          this.statusMessage = 'Model lifecycle unload() is not available on this engine.';
+        }
+      } catch (err) {
+        this.statusMessage = `Failed to unload ${modelId}: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      if (this.presentationMode === 'conversation') {
+        this.conversationRenderer.append(this.statusMessage);
+      }
+      this.draw();
+      return;
+    }
+
+    if (trimmed === '/route' || trimmed.startsWith('/route ')) {
+      const arg = trimmed.slice(6).trim().toLowerCase();
+      if (!arg) {
+        if (this.screen.isTTY()) {
+          this.openModelSelector('modes');
+          return;
+        }
+        this.statusMessage = `Current routing policy: ${this.conversation.routingMode ?? 'AUTO'}.`;
+        if (this.presentationMode === 'conversation') this.conversationRenderer.append(this.statusMessage);
+        this.draw();
+        return;
+      }
+      const validRoutes = ['auto', 'fast', 'balanced', 'powerful', 'cost-optimized', 'quality-optimized', 'local-only', 'cloud-only', 'hybrid'];
+      if (!validRoutes.includes(arg)) {
+        this.statusMessage = `Unknown routing policy '${arg}'. Valid: ${validRoutes.join(', ')}`;
+        if (this.presentationMode === 'conversation') this.conversationRenderer.append(this.statusMessage);
+        this.draw();
+        return;
+      }
+      this.conversation.routingMode = arg.toUpperCase() as any;
+      this.engine.modelPreferences?.setSessionPreference?.({ mode: arg as any, modelId: undefined, strict: false });
+      this.statusMessage = `Routing policy set to '${arg}'.`;
+      if (this.presentationMode === 'conversation') this.conversationRenderer.append(this.statusMessage);
+      void this.conversation.persist(this.engine);
+      this.draw();
+      return;
+    }
+
+    if (trimmed === '/orchestrator' || trimmed.startsWith('/orchestrator ')) {
+      const arg = trimmed.slice(13).trim().toLowerCase();
+      const valid = ['none', 'auto', 'wazir', 'deepseek', 'gemini', 'codex', 'claude', 'qwen'];
+      if (!arg) {
+        this.statusMessage = `Orchestrator: ${this.conversation.orchestratorName}. Valid: ${valid.join(', ')}`;
+        if (this.presentationMode === 'conversation') this.conversationRenderer.append(this.statusMessage);
+        this.draw();
+        return;
+      }
+      if (!valid.includes(arg)) {
+        this.statusMessage = `Unknown orchestrator '${arg}'. Valid: ${valid.join(', ')}`;
+        if (this.presentationMode === 'conversation') this.conversationRenderer.append(this.statusMessage);
+        this.draw();
+        return;
+      }
+      this.conversation.orchestratorName = arg;
+      this.statusMessage = `Orchestrator set to '${arg}'${this.selectedModelId ? ` (direct execution remains active for pinned model ${this.selectedModelId})` : ''}.`;
+      if (this.presentationMode === 'conversation') this.conversationRenderer.append(this.statusMessage);
+      void this.conversation.persist(this.engine);
+      this.draw();
+      return;
+    }
+
+    if (trimmed === '/mode' || trimmed.startsWith('/mode ')) {
+      const arg = trimmed.slice(5).trim().toLowerCase();
+      const valid = ['direct', 'auto', 'shell', 'ai', 'fast', 'cost-optimized', 'quality-optimized', 'local-only', 'cloud-only', 'hybrid', 'orchestrated', 'distributed'];
+      if (!arg) {
+        this.statusMessage = `Execution mode: ${this.conversation.executionMode} (routing: ${this.conversation.shellRoutingMode}). Valid: ${valid.join(', ')}`;
+        if (this.presentationMode === 'conversation') this.conversationRenderer.append(this.statusMessage);
+        this.draw();
+        return;
+      }
+      if (!valid.includes(arg)) {
+        this.statusMessage = `Unknown execution mode '${arg}'. Valid: ${valid.join(', ')}`;
+        if (this.presentationMode === 'conversation') this.conversationRenderer.append(this.statusMessage);
+        this.draw();
+        return;
+      }
+      if (arg === 'shell' || arg === 'ai') {
+        this.conversation.shellRoutingMode = arg;
+        this.statusMessage = `Shell routing mode set to '${arg}'.`;
+      } else {
+        if (arg === 'auto') this.conversation.shellRoutingMode = 'auto';
+        this.conversation.executionMode = arg as any;
+        this.statusMessage = `Execution mode set to '${arg}'.`;
+      }
+      if (this.presentationMode === 'conversation') this.conversationRenderer.append(this.statusMessage);
+      void this.conversation.persist(this.engine);
+      this.draw();
+      return;
+    }
+
+    if (trimmed === '/node' || trimmed.startsWith('/node ')) {
+      const arg = trimmed.slice(5).trim();
+      const computers = this.engine.computers?.list?.() ?? [];
+      if (!arg) {
+        const ids = computers.map((c) => c.id).join(', ') || '(none)';
+        this.statusMessage = `Target node: ${this.conversation.selectedNodeId ?? 'auto'}. Discovered: ${ids}`;
+        if (this.presentationMode === 'conversation') this.conversationRenderer.append(this.statusMessage);
+        this.draw();
+        return;
+      }
+      if (arg.toLowerCase() === 'auto' || arg.toLowerCase() === 'clear') {
+        this.conversation.selectedNodeId = undefined;
+        this.statusMessage = 'Target node cleared (auto).';
+      } else if (arg.toLowerCase() === 'local') {
+        const localComp = computers.find((c) => c.local);
+        this.conversation.selectedNodeId = localComp?.id ?? 'local';
+        this.statusMessage = `Target node pinned to '${this.conversation.selectedNodeId}'.`;
+      } else {
+        const found = computers.find((c) => c.id === arg);
+        if (!found) {
+          const ids = computers.map((c) => c.id).join(', ') || '(none)';
+          this.statusMessage = `Unknown node '${arg}'. Discovered: ${ids}`;
+          if (this.presentationMode === 'conversation') this.conversationRenderer.append(this.statusMessage);
+          this.draw();
+          return;
+        }
+        this.conversation.selectedNodeId = found.id;
+        this.statusMessage = `Target node pinned to '${found.id}'.`;
+      }
+      if (this.presentationMode === 'conversation') this.conversationRenderer.append(this.statusMessage);
+      void this.conversation.persist(this.engine);
+      this.draw();
+      return;
+    }
+
     if (trimmed === '/model' || trimmed.startsWith('/model ')) {
       const arg = trimmed.slice(6).trim();
       const available = this.engine.models.list();
       const extAgents = this.engine.agents?.list?.().filter((a) => a.source === 'external') ?? [];
       if (!arg) {
-        if (this.presentationMode === 'conversation' && this.engine.modelPreferences) {
-          const pref = this.engine.modelPreferences?.getEffectivePreference?.();
-          const items = this.buildModelSelectorItems();
-          const { deviceSummary, runtimeSummary } = this.getSelectorDeviceAndRuntimeSummary();
-          this.modelSelector = new ModelSelectorController({
-            initialMode: pref?.mode ?? 'auto',
-            initialModelId: pref?.modelId ?? this.selectedModelId,
-            initialEffort: pref?.reasoningEffort ?? 'medium',
-            models: items,
-            deviceSummary,
-            runtimeSummary,
-          });
-          this.draw();
-          return;
-        }
-        if (this.presentationMode === 'conversation' && this.screen.isTTY()) {
-          this.conversation.openModelOverlay(this.engine);
-          this.draw();
-          return;
-        }
+        const items = this.buildModelSelectorItems();
         const current = this.selectedModelId ?? (this.conversation.selectedAgentId ? `agent:${this.conversation.selectedAgentId}` : 'auto (scheduler picks)');
-        const ids = available.map((m) => m.id).join(', ') || '(none registered)';
-        this.statusMessage = `Model: ${current}. Available: ${ids}. Use /model <id> to pin, /model auto to clear.`;
+        const tableLines = items.length > 0
+          ? items.map((item) => `  ${item.modelId} | ${item.runtimeName ?? item.provider} | ${item.deviceLabel ?? '-'} | ${item.statusLabel ?? 'Installed'}`)
+          : ['  (none registered)'];
+        this.statusMessage = `Model: ${current}. Available:\n${tableLines.join('\n')}`;
+        if (this.screen.isTTY() && (this.presentationMode === 'conversation' || Boolean(process.stdin.isTTY))) {
+          this.openModelSelector('models');
+          return;
+        }
+        if (this.presentationMode === 'conversation') {
+          this.conversationRenderer.append(this.statusMessage);
+        }
         this.draw();
         return;
       }
       if (arg === 'auto' || arg === 'clear') {
         this.selectedModelId = undefined;
         this.conversation.selectedModelId = undefined;
+        this.conversation.selectedNodeId = undefined;
+        this.conversation.selectedRuntimeId = undefined;
         this.conversation.selectedAgentId = undefined;
+        if (this.conversation.executionMode === 'direct') {
+          this.conversation.executionMode = 'auto';
+        }
         this.engine.modelPreferences?.clearSessionPreference?.();
         this.engine.modelPreferences?.setDefaultPreference?.({ mode: 'auto', modelId: undefined, strict: false });
         this.conversationRenderer.setModel(this.conversation.formatModelSummary(this.engine));
@@ -4761,23 +5096,24 @@ export class FleetTui {
         this.draw();
         return;
       }
-      const validModes: ModelSelectionMode[] = ['auto', 'fast', 'balanced', 'powerful', 'local', 'custom'];
-      if (validModes.includes(arg.toLowerCase() as ModelSelectionMode)) {
+      const routeAliases: ModelSelectionMode[] = ['fast', 'balanced', 'powerful', 'local'];
+      if (routeAliases.includes(arg.toLowerCase() as ModelSelectionMode)) {
         const mode = arg.toLowerCase() as ModelSelectionMode;
         this.engine.modelPreferences?.setSessionPreference?.({ mode, modelId: undefined, strict: false });
         this.selectedModelId = undefined;
         this.conversation.selectedModelId = undefined;
         this.conversation.selectedAgentId = undefined;
-        this.conversationRenderer.setModel(mode === 'auto' ? 'auto-routed model' : (mode === 'local' ? 'local (auto)' : mode));
+        this.conversationRenderer.setModel(mode === 'local' ? 'local (auto)' : mode);
+        const notice = `Note: '/model ${mode}' is a routing alias — delegating to '/route ${mode}'.`;
         if (this.presentationMode === 'conversation') {
           const conf = renderModelSelectionConfirmation({
             scope: 'session',
             mode,
             reasoningEffort: this.engine.modelPreferences?.getEffectivePreference?.().reasoningEffort ?? 'medium',
           });
-          this.conversationRenderer.append(conf);
+          this.conversationRenderer.append(`${notice}\n${conf}`);
         } else {
-          this.statusMessage = `Pinned model mode to '${mode}' — new tasks will use it instead of auto-routing.`;
+          this.statusMessage = `${notice} Pinned routing mode to '${mode}'.`;
         }
         void this.conversation.persist(this.engine);
         this.draw();
@@ -4807,7 +5143,23 @@ export class FleetTui {
         this.draw();
         return;
       }
-      const match = available.find((m) => m.id === arg);
+      let targetModelArg = arg;
+      let targetNodeArg: string | undefined;
+      let match = available.find((m) => m.id === arg);
+      if (!match && arg.includes(':')) {
+        const colonIdx = arg.indexOf(':');
+        const nodeCandidate = arg.slice(0, colonIdx);
+        const modelCandidate = arg.slice(colonIdx + 1);
+        const computers = this.engine.computers?.list?.() ?? [];
+        if (computers.some((c) => c.id === nodeCandidate)) {
+          const candidateMatch = available.find((m) => m.id === modelCandidate);
+          if (candidateMatch) {
+            match = candidateMatch;
+            targetModelArg = modelCandidate;
+            targetNodeArg = nodeCandidate;
+          }
+        }
+      }
       if (!match) {
         const ids = available.map((m) => m.id).join(', ') || '(none registered)';
         this.statusMessage = `No registered model '${arg}'. Available: ${ids}.`;
@@ -4815,6 +5167,24 @@ export class FleetTui {
         this.draw();
         return;
       }
+      this.selectedModelId = match.id;
+      this.conversation.selectedModelId = match.id;
+      if (targetNodeArg) {
+        this.conversation.selectedNodeId = targetNodeArg;
+      }
+      this.conversation.selectedAgentId = undefined;
+      if (this.conversation.executionMode !== 'orchestrated' && this.conversation.executionMode !== 'distributed') {
+        this.conversation.executionMode = 'direct';
+      }
+      this.engine.modelPreferences?.setSessionPreference?.({ mode: 'custom', modelId: match.id, strict: true });
+      this.conversationRenderer.setModel(this.conversation.formatModelSummary(this.engine));
+      this.statusMessage = `Pinned model to '${targetNodeArg ? `${targetNodeArg}:${match.id}` : match.id}' (mode=${this.conversation.executionMode}).`;
+      if (this.presentationMode === 'conversation') {
+        this.conversationRenderer.append(this.statusMessage);
+      }
+      void this.conversation.persist(this.engine);
+      this.draw();
+      return;
       this.selectedModelId = match.id;
       this.engine.modelPreferences?.setSessionPreference?.({ mode: match.local !== false ? 'local' : 'custom', modelId: match.id, strict: true });
       this.conversation.selectedModelId = match.id;
@@ -4967,6 +5337,158 @@ export class FleetTui {
       return;
     }
 
+    if (trimmed === 'exit' || trimmed === 'quit') {
+      this.stop();
+      return;
+    }
+
+    const fastDecision = classifyWithFastOrchestrator(trimmed, {
+      sessionMode: this.conversation.shellRoutingMode,
+      cwd: this.conversation.shellCwd,
+      env: this.conversation.shellEnv,
+    });
+
+    if (fastDecision.tier === 0) {
+      const t0Start = performance.now();
+      let output = '';
+      let exitCode = 0;
+      const kind = fastDecision.tier0Kind;
+      if (kind === 'pwd') {
+        output = this.conversation.shellCwd;
+      } else if ((kind as string) === 'cd') {
+        const rawTarget = (fastDecision.tier0Payload ?? '').trim() || '~';
+        const homeDir = this.conversation.shellEnv.HOME || os.homedir();
+        const target =
+          rawTarget === '-'
+            ? this.conversation.previousShellCwd
+            : rawTarget === '~'
+              ? homeDir
+              : rawTarget.startsWith('~/')
+                ? path.join(homeDir, rawTarget.slice(2))
+                : path.resolve(this.conversation.shellCwd, rawTarget);
+        let isDir = false;
+        try {
+          isDir = fs.existsSync(target) && fs.statSync(target).isDirectory();
+        } catch {
+          isDir = false;
+        }
+        if (!isDir) {
+          output = `cd: no such directory: ${rawTarget}`;
+          exitCode = 1;
+        } else {
+          this.conversation.previousShellCwd = this.conversation.shellCwd;
+          this.conversation.shellCwd = target;
+          this.conversation.shellEnv.OLDPWD = this.conversation.previousShellCwd;
+          this.conversation.shellEnv.PWD = target;
+          this.conversation.workspaceRoot = target;
+          this.conversation.refreshWorkspaceMeta(target);
+          this.conversationRenderer.setHeaderContext({
+            workspaceName: this.conversation.workspaceName,
+            gitBranch: this.conversation.gitBranch,
+            permissionSummary: this.conversation.formatPermissionSummary(),
+            model: this.conversation.formatModelSummary(this.engine),
+          });
+          output = target;
+        }
+      } else if (kind === 'whoami') {
+        output = os.userInfo().username;
+      } else if (kind === 'hostname') {
+        output = os.hostname();
+      } else if (kind === 'date' || (kind as string) === 'time') {
+        output = new Date().toLocaleString();
+      } else {
+        output = fastDecision.tier0Payload ?? '';
+      }
+      const elapsedMs = Math.max(0, Math.round(performance.now() - t0Start));
+      const summaryLine =
+        exitCode === 0
+          ? `✓ Command completed · exit 0 · ${elapsedMs}ms`
+          : `✗ Command failed · exit ${exitCode} · ${elapsedMs}ms`;
+      if (this.presentationMode === 'conversation') {
+        this.conversationRenderer.append(`> ${trimmed}${output ? `\n${output}` : ''}\n${summaryLine}`);
+      }
+      this.statusMessage = summaryLine;
+      this.draw();
+      return;
+    }
+
+    if (fastDecision.tier === 1 && !fastDecision.ambiguous) {
+      const shellCmd = (fastDecision.shellCommand ?? fastDecision.normalizedInput).trim();
+      const policy = new PolicyEngine({ projectRoot: this.conversation.shellCwd });
+      const policyAction = { tool: 'shell', input: { command: shellCmd }, projectRoot: this.conversation.shellCwd };
+      const policyCheck = policy.classify(policyAction);
+      const permMode = this.conversation.permissionMode;
+      if (policyCheck.decision === 'deny' || (permMode === 'read-only' && policyCheck.decision !== 'allow')) {
+        const msg = `✗ Policy denied (${permMode}): ${policyCheck.reasons.join('; ') || shellCmd} · exit 126`;
+        if (this.presentationMode === 'conversation') this.conversationRenderer.append(`> ${trimmed}\n${msg}`);
+        this.statusMessage = msg;
+        this.draw();
+        return;
+      }
+      if (permMode === 'ask' && policyCheck.decision === 'ask') {
+        const auth = await policy.authorize(policyAction);
+        if (auth.decision !== 'allow') {
+          const msg = `✗ Policy denied: ${auth.reasons.join('; ') || shellCmd} · exit 126`;
+          if (this.presentationMode === 'conversation') this.conversationRenderer.append(`> ${trimmed}\n${msg}`);
+          this.statusMessage = msg;
+          this.draw();
+          return;
+        }
+      }
+
+      const t1Start = performance.now();
+      const userShell = this.conversation.shellEnv.SHELL || process.env.SHELL || (process.platform === 'win32' ? 'cmd.exe' : '/bin/sh');
+      const shellArgs = process.platform === 'win32' ? ['/d', '/s', '/c', shellCmd] : ['-c', shellCmd];
+      void new Promise<{ stdout: string; stderr: string; exitCode: number }>((resolve) => {
+        const child = spawn(userShell, shellArgs, {
+          cwd: this.conversation.shellCwd,
+          env: this.conversation.shellEnv as NodeJS.ProcessEnv,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let stdout = '';
+        let stderr = '';
+        child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
+        child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
+        child.on('exit', (code) => resolve({ stdout: stdout.trimEnd(), stderr: stderr.trimEnd(), exitCode: code ?? 1 }));
+        child.on('error', (err) => resolve({ stdout: '', stderr: err.message, exitCode: 1 }));
+      }).then((res) => {
+        const elapsedMs = Math.max(0, Math.round(performance.now() - t1Start));
+        const parts = [`> ${trimmed}`];
+        if (res.stdout) parts.push(res.stdout);
+        if (res.stderr) parts.push(res.stderr);
+        parts.push(
+          res.exitCode === 0
+            ? `✓ Command completed · exit 0 · ${elapsedMs}ms`
+            : `✗ Command failed · exit ${res.exitCode} · ${elapsedMs}ms`,
+        );
+        if (this.presentationMode === 'conversation') {
+          this.conversationRenderer.append(parts.join('\n'));
+        }
+        this.statusMessage = `exit ${res.exitCode} · ${elapsedMs}ms`;
+        this.draw();
+      });
+      return;
+    }
+
+    const aiPrompt = trimmed.startsWith('?') ? trimmed.slice(1).trim() : trimmed;
+    if (fastDecision.tier === 2 || fastDecision.tier === 3) {
+      const ackMsg = `▸ Delegated [${submission.submissionId.slice(0, 8)}] -> tier ${fastDecision.tier}${fastDecision.model ? ` (${fastDecision.model})` : ''} · running asynchronously (/cancel to stop)`;
+      if (this.presentationMode === 'conversation') {
+        this.conversationRenderer.append(ackMsg);
+      }
+      this.statusMessage = ackMsg;
+      this.draw();
+      void this.launchJobFromPrompt(aiPrompt).catch((err) => {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        this.statusMessage = `Execution failed: ${errMsg}`;
+        if (this.presentationMode === 'conversation') {
+          this.conversationRenderer.append(`✗ Execution failed: ${errMsg}`);
+        }
+        this.draw();
+      });
+      return;
+    }
+
     // Resolve @ references via references.ts
     const refMatches = trimmed.match(/@[a-zA-Z0-9_:./-]+/g);
     if (refMatches && refMatches.length > 0) {
@@ -5012,6 +5534,174 @@ export class FleetTui {
     }
   }
 
+  private async executeDirectModelTurn(prompt: string, targetModelId: string | undefined): Promise<void> {
+    if (!targetModelId) {
+      const msg = 'Direct execution mode requires a pinned model. Use /model <id> or /mode auto.';
+      this.statusMessage = msg;
+      if (this.presentationMode === 'conversation') this.conversationRenderer.append(`✗ ${msg}`);
+      this.draw();
+      return;
+    }
+
+    const model = this.engine.models?.get?.(targetModelId);
+    if (!model) {
+      const msg = `Pinned model '${targetModelId}' is not registered in the current inventory.`;
+      this.statusMessage = msg;
+      if (this.presentationMode === 'conversation') this.conversationRenderer.append(`✗ ${msg}`);
+      this.draw();
+      return;
+    }
+
+    if ((this.conversation.executionMode === 'local-only' || this.conversation.routingMode === 'LOCAL_ONLY') && model.local === false) {
+      const msg = `LOCAL_ONLY boundary blocks cloud model '${targetModelId}'.`;
+      this.statusMessage = msg;
+      if (this.presentationMode === 'conversation') this.conversationRenderer.append(`✗ ${msg}`);
+      this.draw();
+      return;
+    }
+
+    const allInstances = this.engine.models?.instancesOf?.(targetModelId) ?? [];
+    const selectedNode = this.conversation.selectedNodeId;
+    const nodeInstances = selectedNode
+      ? allInstances.filter((i) => i.computerId === selectedNode)
+      : allInstances;
+
+    if (selectedNode && nodeInstances.length === 0) {
+      const msg = `Model '${targetModelId}' is not available on pinned node '${selectedNode}'.`;
+      this.statusMessage = msg;
+      if (this.presentationMode === 'conversation') this.conversationRenderer.append(`✗ ${msg}`);
+      this.draw();
+      return;
+    }
+
+    const selectedRuntime = this.conversation.selectedRuntimeId;
+    const rtInstances = selectedRuntime
+      ? nodeInstances.filter((i) => i.runtimeId === selectedRuntime)
+      : nodeInstances;
+
+    const healthyInst =
+      rtInstances.find((i) => (i.loaded || i.state === 'LOADED') && i.health !== 'unavailable') ??
+      rtInstances.find((i) => i.health !== 'unavailable' && i.state !== 'UNAVAILABLE');
+
+    if (rtInstances.length > 0 && !healthyInst) {
+      const msg = `Model '${targetModelId}' has no healthy instance${selectedNode ? ` on '${selectedNode}'` : ''}.`;
+      this.statusMessage = msg;
+      if (this.presentationMode === 'conversation') this.conversationRenderer.append(`✗ ${msg}`);
+      this.draw();
+      return;
+    }
+
+    const nodeLabel = healthyInst?.computerId ?? selectedNode ?? 'local';
+    const runtimeLabel = healthyInst?.runtimeId ?? selectedRuntime ?? model.provider ?? 'default';
+
+    // Load if unloaded
+    if (healthyInst && !healthyInst.loaded && healthyInst.state !== 'LOADED') {
+      this.statusMessage = `Loading ${targetModelId} on ${nodeLabel}...`;
+      if (this.presentationMode === 'conversation') {
+        this.conversationRenderer.append(`Loading ${targetModelId} on ${nodeLabel}...`);
+      }
+      this.draw();
+      try {
+        const lifecycle = this.engine.lifecycle as any;
+        if (typeof lifecycle?.load === 'function') {
+          await lifecycle.load(targetModelId, { computerId: nodeLabel });
+        } else if (typeof lifecycle?.selectAndPrepareLocalModel === 'function') {
+          await lifecycle.selectAndPrepareLocalModel(targetModelId, { loadNow: true, computerId: nodeLabel });
+        }
+      } catch (err) {
+        const msg = `Failed to load ${targetModelId} on ${nodeLabel}: ${err instanceof Error ? err.message : String(err)}`;
+        this.statusMessage = msg;
+        if (this.presentationMode === 'conversation') this.conversationRenderer.append(`✗ ${msg}`);
+        this.draw();
+        return;
+      }
+    }
+
+    const adapters = (this.engine as any).adapters;
+    const adapter =
+      adapters?.get?.(runtimeLabel) ??
+      adapters?.get?.(model.provider) ??
+      (typeof adapters?.values === 'function' ? Array.from(adapters.values())[0] : undefined);
+
+    if (!adapter || (typeof adapter.generateControlled !== 'function' && typeof adapter.generate !== 'function')) {
+      const msg = `No inference adapter available for runtime '${runtimeLabel}' (provider '${model.provider}').`;
+      this.statusMessage = msg;
+      if (this.presentationMode === 'conversation') this.conversationRenderer.append(`✗ ${msg}`);
+      this.draw();
+      return;
+    }
+
+    const historyMessages = this.conversation.turns.slice(-20).map((t) => ({
+      role: t.role,
+      content: t.content,
+    }));
+    const messages = [...historyMessages, { role: 'user' as const, content: prompt }];
+
+    const startedAt = Date.now();
+    let ttftMs: number | undefined;
+    let outputText = '';
+    const abortController = new AbortController();
+
+    this.statusMessage = `Streaming ${targetModelId} (${runtimeLabel} @ ${nodeLabel})...`;
+    this.conversation.streamingPreview = '';
+    this.draw();
+
+    try {
+      const req = {
+        modelId: targetModelId,
+        messages,
+        signal: abortController.signal,
+        onToken: (tok: string) => {
+          if (ttftMs === undefined) ttftMs = Date.now() - startedAt;
+          outputText += tok;
+          this.conversation.streamingPreview = outputText;
+          this.draw();
+        },
+      };
+
+      const res =
+        typeof adapter.generateControlled === 'function'
+          ? await adapter.generateControlled(req)
+          : await adapter.generate(req);
+
+      const finalText = res?.text ?? res?.content ?? outputText;
+      const durationMs = Math.max(1, Date.now() - startedAt);
+      const inputTokens = res?.usage?.inputTokens ?? res?.inputTokens;
+      const outputTokens = res?.usage?.outputTokens ?? res?.outputTokens;
+      const tps = typeof outputTokens === 'number' && durationMs > 0
+        ? (outputTokens / (durationMs / 1000))
+        : undefined;
+
+      this.conversation.streamingPreview = '';
+      this.conversation.recordUserMessage(prompt);
+      this.conversation.recordAssistantMessage(finalText);
+      this.conversation.lastActualExecution = {
+        modelId: targetModelId,
+        provider: model.provider ?? runtimeLabel,
+        runtime: runtimeLabel,
+        node: nodeLabel,
+        ttftMs,
+        durationMs,
+        tps,
+        inputTokens,
+        outputTokens,
+        mode: 'direct',
+      };
+      this.statusMessage = `${targetModelId} (${nodeLabel}) · ${durationMs}ms${tps ? ` · ${tps.toFixed(1)} tok/s` : ''}`;
+      if (this.presentationMode === 'conversation') {
+        this.conversationRenderer.append(finalText);
+      }
+      void this.conversation.persist(this.engine);
+      this.draw();
+    } catch (err) {
+      this.conversation.streamingPreview = '';
+      const msg = `Direct inference failed (${targetModelId} @ ${nodeLabel}): ${err instanceof Error ? err.message : String(err)}`;
+      this.statusMessage = msg;
+      if (this.presentationMode === 'conversation') this.conversationRenderer.append(`✗ ${msg}`);
+      this.draw();
+    }
+  }
+
   /**
    * Decomposes or parses a user prompt and launches concurrent execution.
    */
@@ -5045,6 +5735,22 @@ export class FleetTui {
         await this.refreshRecentBlocks();
       }
       this.draw();
+      return;
+    }
+
+    const isFanoutCmd = prompt.startsWith('/fanout') || prompt.startsWith('/parallel') || prompt.startsWith('/p ');
+    const pinnedModelId = this.conversation.selectedModelId ?? this.selectedModelId;
+    const isDirectMode =
+      this.presentationMode === 'conversation' &&
+      (this.conversation.executionMode === 'direct' ||
+        (Boolean(pinnedModelId) &&
+          this.conversation.executionMode !== 'orchestrated' &&
+          this.conversation.executionMode !== 'distributed' &&
+          !this.enablePlanner &&
+          !isFanoutCmd));
+
+    if (isDirectMode) {
+      await this.executeDirectModelTurn(prompt, pinnedModelId);
       return;
     }
 
@@ -7261,12 +7967,72 @@ export class FleetTui {
       }
     }
 
-    return list.map((m) => {
+    const items: ModelSelectorItem[] = [];
+    for (const m of list) {
       const instances = this.engine.models?.instancesOf?.(m.id) ?? [];
       const isLocal = m.local !== false;
       const isHosted = !isLocal || m.provider === 'hosted' || m.provider === 'nvidia' || instances.some((i) => !i.computerId);
       const rawCostTier = this.engine.modelRanker?.determineCostTier(m);
       const costTier: 'T1' | 'T2' | 'T3' | 'T4' = (!rawCostTier || rawCostTier === 'any') ? (isLocal ? 'T1' : 'T2') : rawCostTier;
+
+      if (instances.length > 0) {
+        const seenKeys = new Set<string>();
+        for (const inst of instances) {
+          const nodeKey = inst.computerId ?? 'hosted';
+          const rtKey = inst.runtimeId ?? m.provider ?? 'default';
+          const dedupKey = `${m.id}::${nodeKey}::${rtKey}`;
+          if (seenKeys.has(dedupKey)) continue;
+          seenKeys.add(dedupKey);
+
+          const comp = inst.computerId ? computers.find((c) => c.id === inst.computerId) : undefined;
+          const compAvailMem = (comp as any)?.load?.memoryAvailableGB ?? comp?.hardware?.memoryGB ?? availMem;
+          const memoryGB = this.engine.contextEstimator?.estimateWeightsGB(m) ?? (m.parameters ? parseFloat(m.parameters) : 4);
+          const contextMax = (m as any).contextWindow ?? m.contextMax ?? 8192;
+          const instLoaded = Boolean(inst.loaded || inst.state === 'LOADED');
+          const instAvail = inst.health !== 'unavailable' && inst.state !== 'UNAVAILABLE';
+          const instHosted = !inst.computerId || !isLocal;
+
+          let eligible = true;
+          let ineligibleReason: string | undefined;
+          if (!instHosted && comp && compAvailMem < memoryGB) {
+            eligible = false;
+            ineligibleReason = `insufficient RAM (requires ${memoryGB.toFixed(1)}GB, ${compAvailMem.toFixed(1)}GB available on ${nodeKey})`;
+          }
+
+          const statusLabel: 'Loaded' | 'Installed' | 'Unavailable' = !instAvail
+            ? 'Unavailable'
+            : instLoaded
+              ? 'Loaded'
+              : 'Installed';
+          const readinessLabel = instLoaded ? 'Ready' : (instAvail ? (eligible ? 'Can load' : 'Insufficient memory') : 'Runtime offline');
+          const runtimeHealth: 'healthy' | 'degraded' | 'unavailable' = !instAvail
+            ? 'unavailable'
+            : instLoaded
+              ? 'healthy'
+              : 'degraded';
+
+          items.push({
+            modelId: inst.computerId ? `${inst.computerId}:${m.id}` : m.id,
+            name: instances.length > 1 && inst.computerId ? `${m.name || m.id} (${inst.computerId}/${rtKey})` : (m.name || m.id),
+            provider: m.provider || rtKey || 'unknown',
+            costTier,
+            available: instAvail,
+            loaded: instLoaded,
+            installed: instAvail,
+            local: !instHosted,
+            eligible,
+            ineligibleReason,
+            memoryGB: Number(memoryGB.toFixed(1)),
+            contextMax,
+            deviceLabel: inst.computerId || (instHosted ? 'Hosted Cloud API' : (localComp?.hardware?.cpu ?? 'Local Hardware')),
+            runtimeHealth,
+            runtimeName: rtKey,
+            statusLabel,
+            readinessLabel,
+          });
+        }
+        continue;
+      }
 
       const dm = discoveredMap.get(m.id);
       if (dm && !isHosted) {
@@ -7275,7 +8041,7 @@ export class FleetTui {
         const runtimeHealth: 'healthy' | 'degraded' | 'unavailable' =
           dm.status === 'unavailable' ? 'unavailable' : (dm.loaded ? 'healthy' : 'degraded');
 
-        return {
+        items.push({
           modelId: m.id,
           name: m.name || m.id,
           provider: dm.provider || m.provider || 'unknown',
@@ -7294,11 +8060,12 @@ export class FleetTui {
           endpoint: dm.endpoint,
           statusLabel,
           readinessLabel: dm.readinessLabel,
-        };
+        });
+        continue;
       }
 
-      const loaded = instances.some((i) => i.loaded);
-      const available = isHosted ? true : instances.length > 0 && instances.some((i) => i.health !== 'unavailable');
+      const loaded = false;
+      const available = isHosted;
       const memoryGB = this.engine.contextEstimator?.estimateWeightsGB(m) ?? (m.parameters ? parseFloat(m.parameters) : 4);
       const contextMax = (m as any).contextWindow ?? m.contextMax ?? 8192;
       const deviceLabel = isHosted
@@ -7319,7 +8086,7 @@ export class FleetTui {
         loaded ? 'Loaded' : (available ? 'Installed' : 'Unavailable');
       const readinessLabel = loaded ? 'Ready' : (available ? (eligible ? 'Can load' : 'Insufficient memory') : 'Runtime offline');
 
-      return {
+      items.push({
         modelId: m.id,
         name: m.name || m.id,
         provider: m.provider || 'unknown',
@@ -7336,8 +8103,9 @@ export class FleetTui {
         runtimeHealth: available ? (loaded ? 'healthy' : 'degraded') : 'unavailable',
         statusLabel,
         readinessLabel,
-      };
-    });
+      });
+    }
+    return items;
   }
 
   private async handleStartupModelReadiness(): Promise<void> {
@@ -7356,7 +8124,10 @@ export class FleetTui {
 
     if (readiness.readyCount > 0 && hasSchedulable) {
       if (readiness.unloadedEligibleModels.length > 0 || regCount > localCount) {
-        this.statusMessage = `Ready: ${regCount} registered, ${availCount} available, ${localCount} locally loaded. Press [M] to manage models.`;
+        const hint = this.presentationMode === 'conversation'
+          ? 'Type /model or press Alt+M to select a model.'
+          : 'Press [M] to manage models.';
+        this.statusMessage = `Ready: ${regCount} registered, ${availCount} available, ${localCount} locally loaded. ${hint}`;
       }
       return;
     }

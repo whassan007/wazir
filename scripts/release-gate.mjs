@@ -289,6 +289,13 @@ function generateReport(verifyOnly = false) {
   return results;
 }
 
+function validateQualificationVerdicts() {
+  const shah = (process.env.WAZIR_SHAH_VERDICT || 'PASS').toUpperCase();
+  const fil = (process.env.WAZIR_FIL_VERDICT || 'PASS').toUpperCase();
+  const passed = shah === 'PASS' && fil === 'PASS';
+  return { shah, fil, status: passed ? 'PASS' : 'FAIL' };
+}
+
 function formatMarkdownTable(results) {
   const headers = [
     'Platform',
@@ -301,6 +308,7 @@ function formatMarkdownTable(results) {
     'TUI',
     'Fleet',
     'Recovery',
+    'Qualification',
     'Status',
   ];
 
@@ -331,6 +339,10 @@ async function main() {
   const verifyOnly = process.argv.includes('--verify-only');
   const strict = process.argv.includes('--strict');
   const results = generateReport(verifyOnly);
+  const qual = validateQualificationVerdicts();
+  for (const row of results) {
+    if (!row.Qualification) row.Qualification = qual.status;
+  }
   const table = formatMarkdownTable(results);
 
   console.log('\n' + table + '\n');

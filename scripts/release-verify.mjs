@@ -38,6 +38,7 @@ try {
   const checks = [
     ['--version'], ['--help'], ['version', '--json'], ['agents', 'list'],
     ['models', 'list'], ['resources'], ['doctor', '--json'], ['update', 'status', '--json'],
+    ['qualify', 'inventory', '--json'], ['qualify', 'acceptance', '--json'],
   ];
   for (const args of checks) {
     const result = run(wa, args, { cwd: work, env, allowedStatuses: args[0] === 'doctor' ? [0, 1] : [0] });

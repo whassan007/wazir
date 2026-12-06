@@ -50,8 +50,13 @@ import { registerCheckpointTransportRoutes } from './checkpointTransportRoutes.j
 import { registerProtocolRoutes } from './protocolRoutes.js';
 import { registerDiagnosticsIngestionRoute, registerDiagnosticsAdminRoutes } from './diagnosticsRoutes.js';
 import { registerPublicRoutes } from './publicRoutes.js';
+import { registerPublicOsRoutes, registerOsRoutes } from './osRoutes.js';
 import { registerFleetCockpitRoutes } from './fleetCockpitRoutes.js';
 import { registerControlCenterRoutes } from './controlCenterRoutes.js';
+import { registerRaqibRoutes } from './raqibRoutes.js';
+import { registerQualificationRoutes } from './qualificationRoutes.js';
+import { registerMissionIntelligenceRoutes } from './missionIntelligenceRoutes.js';
+import { registerPublishingRoutes } from './publishingRoutes.js';
 import { wazirVersion } from './version.js';
 import {
   createGoalStudioServices,
@@ -1045,6 +1050,25 @@ export function createApp(state: ApiState) {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
+  const ALLOWED_PUBLIC_ORIGINS = new Set([
+    'https://aios.wael.bot',
+    'https://wazir.wael.bot',
+  ]);
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (typeof origin === 'string' && ALLOWED_PUBLIC_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
   const localId = process.env.WAZIR_COMPUTER_ID ?? 'local';
   const { auth } = state;
 
@@ -1154,6 +1178,7 @@ export function createApp(state: ApiState) {
   registerCheckpointTransportRoutes(app, state.checkpointTransport);
   // Public demo/licensing & client diagnostic ingestion (rate-limited, redacted)
   registerPublicRoutes(app);
+  registerPublicOsRoutes(app);
   registerDiagnosticsIngestionRoute(app);
 
   // Read-only control routes allow viewer or operator tokens. Mutating endpoints
@@ -1163,12 +1188,17 @@ export function createApp(state: ApiState) {
   // routes it needs, gated individually by `requireOperatorOrDevice`/
   // `requireViewerOperatorOrDevice` in mobile.ts.
   app.use('/api/v1', auth.requireViewerOrOperator);
+  registerQualificationRoutes(app, { auth });
+  registerOsRoutes(app, { auth });
   const ccWazirHome = process.env.WAZIR_HOME ?? `${os.homedir()}/.wazir`;
   const ccDbPath = state.store instanceof MemoryStore ? ':memory:' : undefined;
   const ccStore = new ControlCenterStore(ccDbPath);
   const ccDiscovery = new FleetDiscoveryService(ccStore, ccWazirHome);
   const ccService = new ControlCenterService({ store: ccStore, discovery: ccDiscovery, wazirHome: ccWazirHome });
   registerControlCenterRoutes(app, { auth, service: ccService });
+  registerRaqibRoutes(app, { auth });
+  registerMissionIntelligenceRoutes(app, { auth, ccStore, ccService, wazirHome: ccWazirHome });
+  registerPublishingRoutes(app, { auth, repoRoot: process.cwd() });
   registerFleetCockpitRoutes(app, { auth, wazirHome: ccWazirHome });
   app.use('/executions', auth.requireOperator);
   registerDiagnosticsAdminRoutes(app, auth);

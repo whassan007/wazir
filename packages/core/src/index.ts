@@ -43,3 +43,5 @@ export * from './controlCenter/index.js';
 export * from './services/typecheckPreflightAndRepair.js';
 export * from './services/testFailureDiagnosticsService.js';
 export * from './services/gateContextPackager.js';
+export * from './publishing/index.js';
+export * from './qualification/index.js';

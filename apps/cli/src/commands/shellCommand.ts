@@ -197,7 +197,7 @@ export function createInitialShellState(
     routingMode: opts.routingMode ?? 'auto',
     model: opts.model,
     permissionMode: opts.permissionMode ?? 'auto',
-    optionalTools: discoverOptionalShellTools(env.PATH),
+    optionalTools: [],
     debug: opts.debug ?? readShellDebugFlag(env.WAZIR_HOME, env),
     latencyTracker: new ShellLatencyTracker(),
     stickyModels: {},
@@ -268,8 +268,8 @@ export function completeShellInput(
   if (line.startsWith('/')) {
     const controlCmds = builtins.filter((b) => b.startsWith('/'));
     const hits = controlCmds.filter((c) => c.startsWith(line));
-    if (hits.length > 0 || !hasSpace) {
-      return [hits.length ? hits : controlCmds, line];
+    if (hits.length > 0) {
+      return [hits, line];
     }
   }
 
@@ -342,7 +342,13 @@ function handleInProcessShellBuiltin(cmd: string, state: ShellSessionState): num
       expandedArg === '-'
         ? state.previousCwd
         : path.resolve(state.cwd, expandTilde(expandedArg || '~', homeDir));
-    if (!fs.existsSync(targetPath) || !fs.statSync(targetPath).isDirectory()) {
+    let isDir = false;
+    try {
+      isDir = fs.existsSync(targetPath) && fs.statSync(targetPath).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (!isDir) {
       console.error(`cd: no such directory: ${expandedArg || rawArg || '~'}`);
       state.lastExitCode = 1;
       return 1;
@@ -434,6 +440,17 @@ function hasRecordedWorkflowFiles(cwd: string, wazirHome?: string): boolean {
   return false;
 }
 
+const policyEngineByCwd = new Map<string, PolicyEngine>();
+
+function getPolicyEngineForCwd(cwd: string): PolicyEngine {
+  let engine = policyEngineByCwd.get(cwd);
+  if (!engine) {
+    engine = new PolicyEngine({ projectRoot: cwd });
+    policyEngineByCwd.set(cwd, engine);
+  }
+  return engine;
+}
+
 export async function executeShellLine(
   line: string,
   state: ShellSessionState,
@@ -449,12 +466,13 @@ export async function executeShellLine(
 
   state.history.push(trimmed);
   if (state.historyFile) {
-    try {
-      fs.mkdirSync(path.dirname(state.historyFile), { recursive: true });
-      fs.appendFileSync(state.historyFile, `${trimmed}\n`, 'utf8');
-    } catch {
-      // non-fatal history persistence error
-    }
+    const historyFile = state.historyFile;
+    void fs.promises
+      .mkdir(path.dirname(historyFile), { recursive: true })
+      .then(() => fs.promises.appendFile(historyFile, `${trimmed}\n`, 'utf8'))
+      .catch(() => {
+        // non-fatal history persistence error
+      });
   }
 
   // Expand simple alias on first token unless explicitly prefixed with ! or ?
@@ -465,10 +483,6 @@ export async function executeShellLine(
       ? `${state.aliases[firstPart]} ${parts.slice(1).join(' ')}`.trim()
       : trimmed;
 
-  if (state.fastModels === undefined) {
-    state.fastModels = loadCachedFastModels(state.env.WAZIR_HOME);
-  }
-
   const classStart = performance.now();
   const decision = classifyWithFastOrchestrator(expanded, {
     sessionMode: state.routingMode,
@@ -478,7 +492,7 @@ export async function executeShellLine(
     debugEnabled: state.debug,
     history: state.history,
     pinnedModel: state.model,
-    models: state.fastModels.map((entry) => entry.candidate),
+    models: (state.fastModels ?? []).map((entry) => entry.candidate),
     env: state.env,
   });
   const classificationMs = Math.max(0, performance.now() - classStart);
@@ -878,6 +892,9 @@ export async function executeShellLine(
   }
 
   if (decision.tier === 2 || decision.tier === 3) {
+    if (state.fastModels === undefined) {
+      state.fastModels = loadCachedFastModels(state.env.WAZIR_HOME);
+    }
     if (decision.handler === 'wazir-workflow' && decision.wazirCommand) {
       const wfStart = performance.now();
       const code = await executeWazirShellCommand(
@@ -924,6 +941,7 @@ export async function executeShellLine(
     }
 
     const beforeCount = tracker.getSummary().totalSamples;
+    console.log(`▸ Delegated -> tier ${decision.tier}${decision.model ? ` (${decision.model})` : ''} · running...`);
     const code = await onAiRequest(aiRequest, state, options.signal, decision);
     state.lastExitCode = code;
     if (tracker.getSummary().totalSamples === beforeCount) {
@@ -964,6 +982,27 @@ export async function executeShellLine(
   }
 
   options.beforeExternalCommand?.();
+
+  const policy = getPolicyEngineForCwd(state.cwd);
+  const policyAction = { tool: 'shell', input: { command: cmd }, projectRoot: state.cwd };
+  const policyCheck = policy.classify(policyAction);
+  if (state.permissionMode === 'read-only' && policyCheck.decision !== 'allow') {
+    const reason = policyCheck.reasons.join('; ') || cmd;
+    console.error(`[wazir-policy] Denied in ${state.permissionMode} mode: ${reason}`);
+    state.lastExitCode = 126;
+    recordMetric(1, decision.handler, { status: 'error', error: reason });
+    return 126;
+  }
+  if (state.permissionMode === 'ask' && (policyCheck.decision === 'ask' || policyCheck.decision === 'deny')) {
+    const auth = policyCheck.decision === 'deny' ? policyCheck : await policy.authorize(policyAction);
+    if (auth.decision !== 'allow') {
+      const reason = auth.reasons.join('; ') || cmd;
+      console.error(`[wazir-policy] Denied: ${reason}`);
+      state.lastExitCode = 126;
+      recordMetric(1, decision.handler, { status: 'error', error: reason });
+      return 126;
+    }
+  }
 
   const defaultPosixShell = fs.existsSync('/bin/zsh')
     ? '/bin/zsh'
@@ -1026,6 +1065,9 @@ export async function executeShellLine(
               ? 143
               : 1;
       state.lastExitCode = resolvedExitCode;
+      if (resolvedExitCode !== 0) {
+        console.error(`[exit ${resolvedExitCode}]`);
+      }
       resolve(resolvedExitCode);
     });
     child.on('error', (err) => {
@@ -1406,7 +1448,7 @@ function isMutatingToolRequest(tool: string, input: unknown): boolean {
 }
 
 const SAFE_AUTO_TEST_COMMAND_RE =
-  /^(?:npm\s+(?:test|run\s+(?:test|build|lint|typecheck))(?:\s+--[A-Za-z0-9_-]+)*|node\s+(?:--experimental-strip-types\s+)?(?:--import\s+[A-Za-z0-9_./-]+\s+)?--test(?:\s+[A-Za-z0-9_./-]+)*|npx\s+(?:vitest\s+run|tsc\s+--noEmit)(?:\s+[A-Za-z0-9_./-]+)*)$/;
+  /^(?:npm\s+(?:test|run\s+(?:test|build|lint|typecheck))(?:\s+--[A-Za-z0-9_-]+)*|node\s+(?:--experimental-strip-types\s+)?--test(?:\s+[A-Za-z0-9_./-]+)*|npx\s+(?:vitest\s+run|tsc\s+--noEmit)(?:\s+[A-Za-z0-9_./-]+)*)$/;
 
 function stripProjectRootCdPrefix(cmd: string, projectRoot?: string): string {
   if (!projectRoot) return cmd;

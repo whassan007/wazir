@@ -784,7 +784,10 @@ export async function createEngine(options: EngineOptions = {}): Promise<RookEng
   // that searches `worker.adapterForModel()` can ever reach a hosted adapter,
   // since the worker's own discovery list is strictly local/hardware-bound.
   const secretBroker = await getSharedSecretBroker(engineConfigDir);
-  const hostedAdapters = createHostedProviders(config, secretBroker, { fastStartup: options.fastStartup });
+  const hostedAdapters =
+    profile === 'minimal' || skipRuntimeDiscovery
+      ? new Map<ProviderId, HostedAdapter>()
+      : createHostedProviders(config, secretBroker, { fastStartup: options.fastStartup });
   for (const [id, rawAdapter] of hostedAdapters) {
     const adapter = govern(rawAdapter);
     adapterById.set(id, adapter);
@@ -796,7 +799,7 @@ export async function createEngine(options: EngineOptions = {}): Promise<RookEng
   // invocation is running on. When a control-plane API is configured, pull
   // its known computers/runtimes/models/instances in so a task can be placed
   // on — and later dispatched to — a remote machine.
-  if (config.apiUrl) {
+  if (config.apiUrl && profile !== 'minimal' && !skipRuntimeDiscovery) {
     const sync = await syncRemoteInventory(config.apiUrl, localComputer.id, { computers, runtimes, models }, { token: config.apiToken });
     if (sync.errors.length > 0 && !options.quiet) {
       console.error(`[wazir] remote inventory sync from ${config.apiUrl} had errors:`);
@@ -973,7 +976,11 @@ export async function createEngine(options: EngineOptions = {}): Promise<RookEng
   mcp.on('event', event => {
     if (event.executionId) void executions.recordEvent(event.executionId, 'mcp.event', event).catch(() => undefined);
   });
-  if (!options.fastStartup || existsSync(path.join(engineConfigDir, 'mcp.json')) || (config.allowedMcpServers?.length ?? 0) > 0) {
+  if (
+    profile !== 'minimal' &&
+    !skipRuntimeDiscovery &&
+    (!options.fastStartup || existsSync(path.join(engineConfigDir, 'mcp.json')) || (config.allowedMcpServers?.length ?? 0) > 0)
+  ) {
     await mcp.initialize().catch(() => { if (!options.quiet) console.error('[wazir] MCP registry unavailable; run wa mcp doctor.'); });
   }
   const web = config.web?.enabled ? createConfiguredWeb(config.web, policy, mcp, engineConfigDir, executions, store) : undefined;

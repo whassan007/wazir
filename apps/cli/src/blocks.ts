@@ -4,6 +4,7 @@ import type { KeyValueStore } from '@wazir/shared';
 
 const BLOCK_PREFIX = 'block/';
 const MAX_STDOUT_SIZE = 64 * 1024; // 64KB
+const lastBlockIdByStore = new WeakMap<KeyValueStore, number>();
 
 export interface BlockStartResult {
   block: Block;
@@ -23,6 +24,12 @@ export interface CreateBlockOptions {
  * Get the next sequential block ID by finding the max existing ID.
  */
 async function getNextBlockId(store: KeyValueStore): Promise<string> {
+  const cached = lastBlockIdByStore.get(store);
+  if (cached !== undefined) {
+    const nextId = cached + 1;
+    lastBlockIdByStore.set(store, nextId);
+    return String(nextId);
+  }
   const entries = await store.list(BLOCK_PREFIX);
   let maxId = 0;
   for (const entry of entries) {
@@ -32,7 +39,9 @@ async function getNextBlockId(store: KeyValueStore): Promise<string> {
       maxId = num;
     }
   }
-  return String(maxId + 1);
+  const nextId = maxId + 1;
+  lastBlockIdByStore.set(store, nextId);
+  return String(nextId);
 }
 
 /**

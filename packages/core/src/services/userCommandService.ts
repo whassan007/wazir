@@ -17,6 +17,22 @@ export interface UserCustomCommandDefinition {
 
 const VALID_CUSTOM_COMMAND_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
+interface UserCommandsCacheEntry {
+  commandsDirMtimeMs: number | null;
+  binDirMtimeMs: number | null;
+  commands: UserCustomCommandDefinition[];
+}
+
+const userCommandsCache = new Map<string, UserCommandsCacheEntry>();
+
+function getDirMtimeMs(dirPath: string): number | null {
+  try {
+    return fs.statSync(dirPath).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveUserCommandsDir(
   wazirHome?: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -49,6 +65,17 @@ export function listUserCustomCommands(options: {
 } = {}): UserCustomCommandDefinition[] {
   const commandsDir = resolveUserCommandsDir(options.wazirHome, options.env);
   const binDir = resolveUserBinDir(options.wazirHome, options.env);
+  const cacheKey = `${commandsDir}\0${binDir}`;
+  const commandsDirMtimeMs = getDirMtimeMs(commandsDir);
+  const binDirMtimeMs = getDirMtimeMs(binDir);
+  const cached = userCommandsCache.get(cacheKey);
+  if (
+    cached
+    && cached.commandsDirMtimeMs === commandsDirMtimeMs
+    && cached.binDirMtimeMs === binDirMtimeMs
+  ) {
+    return cached.commands;
+  }
   const byName = new Map<string, UserCustomCommandDefinition>();
 
   if (fs.existsSync(commandsDir)) {
@@ -117,7 +144,9 @@ export function listUserCustomCommands(options: {
     }
   }
 
-  return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const commands = Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
+  userCommandsCache.set(cacheKey, { commandsDirMtimeMs, binDirMtimeMs, commands });
+  return commands;
 }
 
 export function getUserCustomCommand(

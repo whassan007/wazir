@@ -2533,6 +2533,7 @@ test('canAcceptExecution requires verified inference and blocks DISABLED_BY_POLI
    */
   public async runQualification(
     scope: 'all' | 'journeys' | 'faults' | 'acceptance' = 'all',
+    opts: { detail?: boolean } = {},
   ): Promise<{
     journeys?: MandatoryUserJourneysReport;
     faults?: ControlledFaultInjectionReport;
@@ -2569,7 +2570,7 @@ test('canAcceptExecution requires verified inference and blocks DISABLED_BY_POLI
       acceptanceTests,
       faults,
       persisted.repairs,
-      { detail: true },
+      { detail: opts.detail ?? true },
     );
 
     return {
