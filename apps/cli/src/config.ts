@@ -81,6 +81,7 @@ export interface FleetHostConfig {
 
 export interface WazirConfig {
   web?: import('@wazir/core').WebConfig;
+  fleet?: WazirFleetConfig;
   resources?: { memory?: { reservePercent?: number; minimumReserveGiB?: number }; minimumContext?: number; autoContext?: number };
   modelLifecyclePolicy?: import('@wazir/core').PolicyEngineOptions['modelLifecycle'];
   mcp?: { autoConnect?: boolean };
@@ -114,8 +115,6 @@ export interface WazirConfig {
   routing?: RoutingConfig;
   /** Context compaction and token optimization settings. */
   context?: import('@wazir/core').ContextConfig;
-  /** Fleet dispatch configuration for remote task routing. */
-  fleet?: WazirFleetConfig;
 }
 
 export function validateRoutingConfig(raw: unknown, _source?: string): RoutingConfig | undefined {
@@ -151,6 +150,35 @@ export function validateRoutingConfig(raw: unknown, _source?: string): RoutingCo
     ...(defaultModel ? { defaultModel } : {}),
     ...(allowFallback !== undefined ? { allowFallback } : {}),
   };
+}
+
+export function buildNvidiaHostedLimits(nvidia?: NvidiaProviderConfig): LimitSpec[] | undefined {
+  const lim = nvidia?.limits;
+  if (!lim) return undefined;
+  if (Array.isArray(lim)) {
+    return lim.map((item) => ({
+      unit: item.unit,
+      window: item.window === 'daily' ? 'day' : item.window,
+      limit: item.limit,
+      source: item.source ?? 'configured',
+      hard: item.hard,
+      thresholds: item.thresholds,
+      note: item.note,
+    }));
+  }
+  const rawWin = lim.window ?? 'day';
+  const window: import('@wazir/core').WindowSpec = rawWin === 'daily' ? 'day' : rawWin;
+  const specs: LimitSpec[] = [];
+  if (typeof lim.maxTokens === 'number' && Number.isFinite(lim.maxTokens) && lim.maxTokens > 0) {
+    specs.push({ window, unit: 'tokens', limit: lim.maxTokens, source: 'configured' });
+  }
+  if (typeof lim.maxRequests === 'number' && Number.isFinite(lim.maxRequests) && lim.maxRequests > 0) {
+    specs.push({ window, unit: 'requests', limit: lim.maxRequests, source: 'configured' });
+  }
+  if (typeof lim.maxCostUsd === 'number' && Number.isFinite(lim.maxCostUsd) && lim.maxCostUsd > 0) {
+    specs.push({ window, unit: 'cost_usd', limit: lim.maxCostUsd, source: 'configured' });
+  }
+  return specs.length > 0 ? specs : undefined;
 }
 
 export interface WazirFleetConfig {
@@ -280,33 +308,46 @@ export function validateFleetConfig(raw: unknown, opts?: { checkExecutable?: boo
   return { valid: errors.length === 0, errors };
 }
 
-export function buildNvidiaHostedLimits(nvidia?: NvidiaProviderConfig): LimitSpec[] | undefined {
-  const lim = nvidia?.limits;
-  if (!lim) return undefined;
-  if (Array.isArray(lim)) {
-    return lim.map((item) => ({
-      unit: item.unit,
-      window: item.window === 'daily' ? 'day' : item.window,
-      limit: item.limit,
-      source: item.source ?? 'configured',
-      hard: item.hard,
-      thresholds: item.thresholds,
-      note: item.note,
-    }));
+function applyFleetConfigFromDiskAndEnv(config: WazirConfig): void {
+  // Read fleet config from config.json
+  try {
+    const raw = readFileSync(configFile(), 'utf8');
+    const fileConfig = JSON.parse(raw) as Partial<WazirConfig>;
+    if (fileConfig.fleet) {
+      config.fleet = { ...fileConfig.fleet };
+      // Normalize dispatchPath: expand ~/ to home directory
+      if (typeof config.fleet.dispatchPath === 'string' && config.fleet.dispatchPath.startsWith('~/')) {
+        config.fleet.dispatchPath = path.join(os.homedir(), config.fleet.dispatchPath.slice(2));
+      }
+    }
+  } catch {
+    // no config file or invalid JSON — defaults + env win
   }
-  const rawWin = lim.window ?? 'day';
-  const window: import('@wazir/core').WindowSpec = rawWin === 'daily' ? 'day' : rawWin;
-  const specs: LimitSpec[] = [];
-  if (typeof lim.maxTokens === 'number' && Number.isFinite(lim.maxTokens) && lim.maxTokens > 0) {
-    specs.push({ window, unit: 'tokens', limit: lim.maxTokens, source: 'configured' });
+
+  // Env overrides for fleet configuration
+  if (process.env.WAZIR_FLEET || process.env.WAZIR_FLEET_ROUTER_URL || process.env.WAZIR_FLEET_DISPATCH ||
+      process.env.WAZIR_FLEET_ROUTER_TIMEOUT_MS || process.env.WAZIR_FLEET_VERIFY_CMD ||
+      process.env.WAZIR_FLEET_MAX_RUNTIME_S || process.env.WAZIR_FLEET_LOG_PROMPTS) {
+    if (!config.fleet) config.fleet = {};
+    if (process.env.WAZIR_FLEET === '1') config.fleet.enabled = true;
+    if (process.env.WAZIR_FLEET_ROUTER_URL) config.fleet.routerUrl = process.env.WAZIR_FLEET_ROUTER_URL;
+    if (process.env.WAZIR_FLEET_DISPATCH) {
+      const dispatch = process.env.WAZIR_FLEET_DISPATCH;
+      config.fleet.dispatchPath = dispatch.startsWith('~/')
+        ? path.join(os.homedir(), dispatch.slice(2))
+        : dispatch;
+    }
+    if (process.env.WAZIR_FLEET_ROUTER_TIMEOUT_MS) {
+      const val = Number(process.env.WAZIR_FLEET_ROUTER_TIMEOUT_MS);
+      if (Number.isFinite(val) && val > 0) config.fleet.routerTimeoutMs = val;
+    }
+    if (process.env.WAZIR_FLEET_VERIFY_CMD) config.fleet.verifyCmd = process.env.WAZIR_FLEET_VERIFY_CMD;
+    if (process.env.WAZIR_FLEET_MAX_RUNTIME_S) {
+      const val = Number(process.env.WAZIR_FLEET_MAX_RUNTIME_S);
+      if (Number.isFinite(val) && val > 0) config.fleet.maxRuntimeS = val;
+    }
+    if (process.env.WAZIR_FLEET_LOG_PROMPTS === '1') config.fleet.logPrompts = true;
   }
-  if (typeof lim.maxRequests === 'number' && Number.isFinite(lim.maxRequests) && lim.maxRequests > 0) {
-    specs.push({ window, unit: 'requests', limit: lim.maxRequests, source: 'configured' });
-  }
-  if (typeof lim.maxCostUsd === 'number' && Number.isFinite(lim.maxCostUsd) && lim.maxCostUsd > 0) {
-    specs.push({ window, unit: 'cost_usd', limit: lim.maxCostUsd, source: 'configured' });
-  }
-  return specs.length > 0 ? specs : undefined;
 }
 
 export function configDir(): string {
@@ -496,13 +537,6 @@ export function loadConfig(): WazirConfig {
     if (fileConfig.context) {
       config.context = fileConfig.context;
     }
-    if (fileConfig.fleet) {
-      config.fleet = { ...fileConfig.fleet };
-      // Normalize dispatchPath: expand ~/ to home directory
-      if (typeof config.fleet.dispatchPath === 'string' && config.fleet.dispatchPath.startsWith('~/')) {
-        config.fleet.dispatchPath = path.join(os.homedir(), config.fleet.dispatchPath.slice(2));
-      }
-    }
   } catch {
     // no config file or invalid JSON — defaults + env win
   }
@@ -527,31 +561,6 @@ export function loadConfig(): WazirConfig {
           ? process.env.WAZIR_ROUTING_ALLOW_FALLBACK === '1'
           : (config.routing?.allowFallback ?? (process.env.WAZIR_NVIDIA_ONLY === '1' ? false : undefined)),
     });
-  }
-
-  // Env overrides for fleet configuration
-  if (process.env.WAZIR_FLEET || process.env.WAZIR_FLEET_ROUTER_URL || process.env.WAZIR_FLEET_DISPATCH ||
-      process.env.WAZIR_FLEET_ROUTER_TIMEOUT_MS || process.env.WAZIR_FLEET_VERIFY_CMD ||
-      process.env.WAZIR_FLEET_MAX_RUNTIME_S || process.env.WAZIR_FLEET_LOG_PROMPTS) {
-    if (!config.fleet) config.fleet = {};
-    if (process.env.WAZIR_FLEET === '1') config.fleet.enabled = true;
-    if (process.env.WAZIR_FLEET_ROUTER_URL) config.fleet.routerUrl = process.env.WAZIR_FLEET_ROUTER_URL;
-    if (process.env.WAZIR_FLEET_DISPATCH) {
-      const dispatch = process.env.WAZIR_FLEET_DISPATCH;
-      config.fleet.dispatchPath = dispatch.startsWith('~/')
-        ? path.join(os.homedir(), dispatch.slice(2))
-        : dispatch;
-    }
-    if (process.env.WAZIR_FLEET_ROUTER_TIMEOUT_MS) {
-      const val = Number(process.env.WAZIR_FLEET_ROUTER_TIMEOUT_MS);
-      if (Number.isFinite(val) && val > 0) config.fleet.routerTimeoutMs = val;
-    }
-    if (process.env.WAZIR_FLEET_VERIFY_CMD) config.fleet.verifyCmd = process.env.WAZIR_FLEET_VERIFY_CMD;
-    if (process.env.WAZIR_FLEET_MAX_RUNTIME_S) {
-      const val = Number(process.env.WAZIR_FLEET_MAX_RUNTIME_S);
-      if (Number.isFinite(val) && val > 0) config.fleet.maxRuntimeS = val;
-    }
-    if (process.env.WAZIR_FLEET_LOG_PROMPTS === '1') config.fleet.logPrompts = true;
   }
 
   // When routing.mode === 'provider_only' for nvidia, ensure providers.nvidia is enabled and defaultModel is aligned
@@ -586,6 +595,8 @@ export function loadConfig(): WazirConfig {
       },
     };
   }
+
+  applyFleetConfigFromDiskAndEnv(config);
 
   return config;
 }
