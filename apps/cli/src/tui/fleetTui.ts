@@ -5702,6 +5702,52 @@ export class FleetTui {
     }
   }
 
+  /** Routes a prompt with the LFM3 fleet router and runs it through fleet-dispatch. */
+  private async runFleetRoutedTurn(
+    prompt: string,
+    fleet: typeof import('../fleetRoute.js'),
+    fleetCfg: import('../fleetRoute.js').FleetConfig,
+  ): Promise<void> {
+    const workspaceRoot = this.engine.projectRoot || this.conversation.workspaceRoot || process.cwd();
+    this.statusMessage = 'Routing on the fleet…';
+    this.draw();
+    const decision = await fleet.classifyPrompt(prompt, fleetCfg);
+    const plan = fleet.planDispatch(decision.route, prompt, workspaceRoot);
+    this.conversationRenderer.append(`  ${fleet.describeDecision(decision, plan.role)}`);
+    this.conversation.recordUserMessage(prompt);
+    let code = 3;
+    let output = plan.refusal ?? '';
+    if (plan.args) {
+      this.statusMessage = `Running on the fleet (${plan.role})…`;
+      this.draw();
+      let pending = '';
+      const result = await fleet.runFleetDispatch(fleetCfg, plan.args, (chunk) => {
+        pending += chunk;
+        const lines = pending.split('\n');
+        pending = lines.pop() ?? '';
+        for (const line of lines) this.conversationRenderer.append(line);
+        this.draw();
+      });
+      if (pending) this.conversationRenderer.append(pending);
+      code = result.code;
+      output = result.output;
+      this.statusMessage = code === 0 ? `Fleet ${plan.role} job finished` : `Fleet ${plan.role} job exited ${code}`;
+    } else {
+      this.conversationRenderer.append(plan.refusal ?? '');
+      this.statusMessage = 'Not run: needs review';
+    }
+    this.conversation.recordAssistantMessage(output);
+    void this.conversation.persist(this.engine);
+    if (this.currentBlockTracker) {
+      await this.currentBlockTracker
+        .finish(code === 0 ? 'success' : 'failed', { exitCode: code, stdout: output })
+        .catch(() => {});
+      this.currentBlockTracker = undefined;
+      await this.refreshRecentBlocks();
+    }
+    this.draw();
+  }
+
   /**
    * Decomposes or parses a user prompt and launches concurrent execution.
    */
@@ -5740,6 +5786,16 @@ export class FleetTui {
 
     const isFanoutCmd = prompt.startsWith('/fanout') || prompt.startsWith('/parallel') || prompt.startsWith('/p ');
     const pinnedModelId = this.conversation.selectedModelId ?? this.selectedModelId;
+
+    // Fleet routing: LFM3 picks the route and fleet-dispatch runs it. A pinned model bypasses it.
+    if (this.presentationMode === 'conversation' && !prompt.startsWith('/') && !pinnedModelId) {
+      const fleet = await import('../fleetRoute.js');
+      const fleetCfg = fleet.resolveFleetConfig();
+      if (fleetCfg.enabled) {
+        await this.runFleetRoutedTurn(prompt, fleet, fleetCfg);
+        return;
+      }
+    }
     const isDirectMode =
       this.presentationMode === 'conversation' &&
       (this.conversation.executionMode === 'direct' ||

@@ -1977,6 +1977,28 @@ async function runNonInteractiveExec(promptInput: string, options: Record<string
     console.error(`${invokedExecutableName} exec requires a non-empty prompt.`);
     process.exit(2);
   }
+  // Fleet routing: LFM3 picks the route, fleet-dispatch runs it. A pinned model/agent bypasses it.
+  if (!options.model && !options.agent) {
+    const fleet = await import('./fleetRoute.js');
+    const fleetCfg = fleet.resolveFleetConfig();
+    if (fleetCfg.enabled) {
+      const decision = await fleet.classifyPrompt(trimmed, fleetCfg);
+      const plan = fleet.planDispatch(decision.route, trimmed, projectRoot ?? process.cwd());
+      if (!options.json) console.error(fleet.describeDecision(decision, plan.role));
+      if (!plan.args) {
+        if (options.json) console.log(JSON.stringify({ route: decision.route, routeSource: decision.source, dispatched: false, message: plan.refusal }, null, 2));
+        else console.error(plan.refusal);
+        process.exit(3);
+      }
+      const result = await fleet.runFleetDispatch(fleetCfg, plan.args, (t) => {
+        if (!options.json) process.stdout.write(t);
+      });
+      if (options.json) {
+        console.log(JSON.stringify({ route: decision.route, routeSource: decision.source, role: plan.role, dispatched: true, exitCode: result.code, output: result.output }, null, 2));
+      }
+      process.exit(result.code);
+    }
+  }
   const { createEngine } = await import('./engine.js');
   const engine = await createEngine({
     projectRoot,
