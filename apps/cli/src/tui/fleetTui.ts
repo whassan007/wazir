@@ -342,6 +342,17 @@ export class FleetTui {
     finish: (status: BlockStatus, patch?: Partial<Block>) => Promise<void>;
   };
 
+  // Fleet job queueing & cancellation
+  private fleetJobActive = false;
+  private fleetJobQueue: Array<{ prompt: string; alreadyEchoed?: boolean }> = [];
+  private activeFleetAbortController: AbortController | null = null;
+  getFleetQueueLength(): number {
+    return this.fleetJobQueue.length;
+  }
+  isFleetJobActive(): boolean {
+    return this.fleetJobActive;
+  }
+
   // @ Reference fuzzy picker
   private isPickerActive = false;
   private pickerIndex = 0;
@@ -1701,6 +1712,12 @@ export class FleetTui {
 
     // 1. Ctrl+C: exit
     if ((keyObj.ctrl && (keyName === 'c' || keyName === 'C')) || keyStr === '\u0003') {
+      if (this.activeFleetAbortController) {
+        this.activeFleetAbortController.abort();
+        this.statusMessage = 'Interrupting fleet job (process group)...';
+        this.draw();
+        return;
+      }
       const now = Date.now();
       const active = this.getAgents().some((agent) => agent.status === 'running' || agent.status === 'retry');
       if (!active && this.inputBuffer.length > 0) {
@@ -3604,6 +3621,12 @@ export class FleetTui {
 
     // 5. Escape: dismiss completions -> interrupt active run -> clear unsent draft
     if (key === '\u001b' || key === '\x1b' || keyName === 'escape') {
+      if (this.activeFleetAbortController) {
+        this.activeFleetAbortController.abort();
+        this.statusMessage = 'Cancelled active fleet job';
+        this.draw();
+        return;
+      }
       if (this.conversation.completionItems.length > 0) {
         this.conversation.completionItems = [];
         this.conversation.completionTrigger = undefined;
@@ -5222,6 +5245,12 @@ export class FleetTui {
       // promise rejection, which crashes the whole Node process by default, not just the
       // TUI. Everything below is wrapped so a bad /cancel is a status message, not a crash.
       try {
+        if (this.activeFleetAbortController) {
+          this.activeFleetAbortController.abort();
+          this.statusMessage = 'Cancelled active fleet job';
+          this.draw();
+          return;
+        }
         const parts = trimmed.split(/\s+/);
         const arg = parts[1];
 
@@ -5709,43 +5738,98 @@ export class FleetTui {
     fleetCfg: import('../fleetRoute.js').FleetConfig,
   ): Promise<void> {
     const workspaceRoot = this.engine.projectRoot || this.conversation.workspaceRoot || process.cwd();
-    this.statusMessage = 'Routing on the fleet…';
-    this.draw();
-    const decision = await fleet.classifyPrompt(prompt, fleetCfg);
-    const plan = fleet.planDispatch(decision.route, prompt, workspaceRoot);
-    this.conversationRenderer.append(`  ${fleet.describeDecision(decision, plan.role)}`);
-    this.conversation.recordUserMessage(prompt);
-    let code = 3;
-    let output = plan.refusal ?? '';
-    if (plan.args) {
-      this.statusMessage = `Running on the fleet (${plan.role})…`;
+    this.fleetJobActive = true;
+    try {
+      let currentPrompt: string | undefined = prompt;
+      let alreadyEchoed = false;
+      while (currentPrompt !== undefined && this.isRunning) {
+        let code = 3;
+        let output = '';
+        try {
+          const abortController = new AbortController();
+          this.activeFleetAbortController = abortController;
+          this.statusMessage = 'Routing on the fleet…';
+          this.draw();
+          const decision = await fleet.classifyPrompt(currentPrompt, fleetCfg);
+          const plan = fleet.planDispatch(decision.route, currentPrompt, workspaceRoot, { config: fleetCfg });
+          this.conversationRenderer.append(`  ${fleet.describeDecision(decision, plan.role)}`);
+          if (!alreadyEchoed) {
+            this.conversation.recordUserMessage(currentPrompt);
+          }
+          output = plan.refusal ?? '';
+          let taskFp: string | undefined;
+          let verifyResult: string | undefined;
+          if (plan.args) {
+            if (!plan.verified) {
+              this.conversationRenderer.append('  ⚠ unverified (no verify command detected — direct checkout edit)');
+            }
+            this.statusMessage = `Running on the fleet (${plan.role})…`;
+            this.draw();
+            let pending = '';
+            const result = await fleet.runFleetDispatch(
+              fleetCfg,
+              plan.args,
+              (chunk) => {
+                pending += chunk;
+                const lines = pending.split('\n');
+                pending = lines.pop() ?? '';
+                for (const line of lines) this.conversationRenderer.append(line);
+                this.draw();
+              },
+              { abortSignal: abortController.signal, timeoutMs: fleetCfg.maxRuntimeS * 1000 },
+            );
+            if (pending) this.conversationRenderer.append(pending);
+            code = result.code;
+            output = result.output;
+            taskFp = result.taskFp;
+            verifyResult = result.verifyResult;
+            this.statusMessage = code === 0 ? `Fleet ${plan.role} job finished` : `Fleet ${plan.role} job exited ${code}`;
+          } else {
+            this.conversationRenderer.append(plan.refusal ?? '');
+            this.statusMessage = 'Not run: needs review';
+          }
+          this.conversation.recordAssistantMessage(output);
+          void this.conversation.persist(this.engine);
+          fleet.logFleetDecision(
+            {
+              ts: new Date().toISOString(),
+              promptHash: fleet.hashPrompt(currentPrompt),
+              prompt: currentPrompt,
+              route: decision.route,
+              source: decision.source,
+              latencyMs: decision.latencyMs,
+              role: plan.role,
+              exitCode: code,
+              taskFp,
+              verifyResult,
+              verified: plan.verified,
+            },
+            { logPrompts: fleetCfg.logPrompts },
+          );
+        } finally {
+          this.activeFleetAbortController = null;
+          const tracker = this.currentBlockTracker;
+          this.currentBlockTracker = undefined;
+          if (tracker) {
+            await tracker
+              .finish(code === 0 ? 'success' : 'failed', { exitCode: code, stdout: output })
+              .catch(() => {});
+            await this.refreshRecentBlocks().catch(() => {});
+          }
+        }
+        if (this.fleetJobQueue.length > 0 && this.isRunning) {
+          const next = this.fleetJobQueue.shift()!;
+          currentPrompt = next.prompt;
+          alreadyEchoed = next.alreadyEchoed ?? false;
+        } else {
+          currentPrompt = undefined;
+        }
+      }
+    } finally {
+      this.fleetJobActive = false;
+      this.activeFleetAbortController = null;
       this.draw();
-      let pending = '';
-      const result = await fleet.runFleetDispatch(fleetCfg, plan.args, (chunk) => {
-        pending += chunk;
-        const lines = pending.split('\n');
-        pending = lines.pop() ?? '';
-        for (const line of lines) this.conversationRenderer.append(line);
-        this.draw();
-      });
-      if (pending) this.conversationRenderer.append(pending);
-      code = result.code;
-      output = result.output;
-      this.statusMessage = code === 0 ? `Fleet ${plan.role} job finished` : `Fleet ${plan.role} job exited ${code}`;
-    } else {
-      this.conversationRenderer.append(plan.refusal ?? '');
-      this.statusMessage = 'Not run: needs review';
     }
-    this.conversation.recordAssistantMessage(output);
-    void this.conversation.persist(this.engine);
-    if (this.currentBlockTracker) {
-      await this.currentBlockTracker
-        .finish(code === 0 ? 'success' : 'failed', { exitCode: code, stdout: output })
-        .catch(() => {});
-      this.currentBlockTracker = undefined;
-      await this.refreshRecentBlocks();
-    }
-    this.draw();
   }
 
   /**
@@ -5792,6 +5876,13 @@ export class FleetTui {
       const fleet = await import('../fleetRoute.js');
       const fleetCfg = fleet.resolveFleetConfig();
       if (fleetCfg.enabled) {
+        if (this.fleetJobActive) {
+          this.fleetJobQueue.push({ prompt, alreadyEchoed: options?.alreadyEchoed });
+          this.conversationRenderer.append(`  ▸ Queued (#${this.fleetJobQueue.length}): ${prompt.slice(0, 80)}`);
+          this.statusMessage = `Fleet busy — queued (${this.fleetJobQueue.length} waiting)`;
+          this.draw();
+          return;
+        }
         await this.runFleetRoutedTurn(prompt, fleet, fleetCfg);
         return;
       }

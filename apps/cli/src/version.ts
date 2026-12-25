@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { color } from './colors.js';
 import type { DoctorCheck } from './doctor.js';
+import { resolveFleetConfig } from './fleetRoute.js';
 
 declare const __WAZIR_VERSION__: string | undefined;
 declare const __WAZIR_COMMIT__: string | undefined;
@@ -43,6 +44,7 @@ export interface BuildInfo {
   arch: string;
   nodeVersion: string;
   channel: string;
+  fleetRouting: { builtIn: boolean; enabled: boolean; routerUrl: string; dispatchPath: string };
 }
 
 export function isNodeSea(): boolean {
@@ -110,6 +112,7 @@ export function getBuildInfo(): BuildInfo {
     buildDate = process.env.WAZIR_BUILD_DATE ?? new Date().toISOString();
   }
 
+  const fleetCfg = resolveFleetConfig();
   return {
     version,
     commit,
@@ -118,6 +121,7 @@ export function getBuildInfo(): BuildInfo {
     arch: process.arch,
     nodeVersion: process.version,
     channel: detectInstallChannel(),
+    fleetRouting: { builtIn: true, enabled: fleetCfg.enabled, routerUrl: fleetCfg.routerUrl, dispatchPath: fleetCfg.dispatchPath },
   };
 }
 
@@ -130,6 +134,7 @@ export function formatBuildInfo(info: BuildInfo): string {
     `${color.bold('Platform:'.padEnd(pad))} ${info.platform} (${info.arch})`,
     `${color.bold('Node.js runtime:'.padEnd(pad))} ${info.nodeVersion}`,
     `${color.bold('Install channel:'.padEnd(pad))} ${info.channel}`,
+    `${color.bold('Fleet routing:'.padEnd(pad))} built-in (${info.fleetRouting.enabled ? 'enabled' : 'disabled'}, router: ${info.fleetRouting.routerUrl})`,
   ].join('\n');
 }
 

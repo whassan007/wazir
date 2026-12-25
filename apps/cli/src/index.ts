@@ -1983,18 +1983,47 @@ async function runNonInteractiveExec(promptInput: string, options: Record<string
     const fleetCfg = fleet.resolveFleetConfig();
     if (fleetCfg.enabled) {
       const decision = await fleet.classifyPrompt(trimmed, fleetCfg);
-      const plan = fleet.planDispatch(decision.route, trimmed, projectRoot ?? process.cwd());
+      const plan = fleet.planDispatch(decision.route, trimmed, projectRoot ?? process.cwd(), { config: fleetCfg });
       if (!options.json) console.error(fleet.describeDecision(decision, plan.role));
       if (!plan.args) {
-        if (options.json) console.log(JSON.stringify({ route: decision.route, routeSource: decision.source, dispatched: false, message: plan.refusal }, null, 2));
-        else console.error(plan.refusal);
-        process.exit(3);
-      }
-      const result = await fleet.runFleetDispatch(fleetCfg, plan.args, (t) => {
-        if (!options.json) process.stdout.write(t);
-      });
+  if (options.json) {
+    console.log(JSON.stringify({
+      route: decision.route,
+      routeSource: decision.source,
+      dispatched: false,
+      message: plan.refusal,
+      verified: false,
+      verifyCmd: null,
+      worktree: false,
+      verifyResult: 'refused'
+    }, null, 2));
+  } else {
+    console.error(plan.refusal);
+  }
+  fleet.logFleetDecision({
+    ts: new Date().toISOString(),
+    promptHash: fleet.hashPrompt(trimmed),
+    prompt: trimmed,
+    route: decision.route,
+    source: decision.source,
+    latencyMs: decision.latencyMs,
+    role: null,
+    exitCode: 3,
+    verifyResult: 'refused',
+    verified: false
+  }, { logPrompts: fleetCfg.logPrompts });
+  process.exit(3);
+}
+if (!plan.verified && !options.json) {
+  console.error('[fleet] ⚠ unverified (no verify command detected — direct checkout edit)');
+}
+  const result = await fleet.runFleetDispatch(fleetCfg, plan.args, (t) => {
+    if (!options.json) process.stdout.write(t);
+  });
+      const verifyResult = plan.verified ? (result.code === 0 ? 'pass' : 'fail') : 'unverified';
+      fleet.logFleetDecision({ ts: new Date().toISOString(), promptHash: fleet.hashPrompt(trimmed), prompt: trimmed, route: decision.route, source: decision.source, latencyMs: decision.latencyMs, role: plan.role, exitCode: result.code, taskFp: result.taskFp, verifyResult, verified: plan.verified }, { logPrompts: fleetCfg.logPrompts });
       if (options.json) {
-        console.log(JSON.stringify({ route: decision.route, routeSource: decision.source, role: plan.role, dispatched: true, exitCode: result.code, output: result.output }, null, 2));
+        console.log(JSON.stringify({ route: decision.route, routeSource: decision.source, role: plan.role, dispatched: true, exitCode: result.code, output: result.output, verified: plan.verified, verifyCmd: plan.verifyCmd, worktree: plan.worktree, verifyResult, taskFp: result.taskFp ?? null }, null, 2));
       }
       process.exit(result.code);
     }

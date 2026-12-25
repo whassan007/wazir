@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { LimitSpec, Pricing, RoutingPolicyConfig } from '@wazir/core';
@@ -114,6 +114,8 @@ export interface WazirConfig {
   routing?: RoutingConfig;
   /** Context compaction and token optimization settings. */
   context?: import('@wazir/core').ContextConfig;
+  /** Fleet dispatch configuration for remote task routing. */
+  fleet?: WazirFleetConfig;
 }
 
 export function validateRoutingConfig(raw: unknown, _source?: string): RoutingConfig | undefined {
@@ -149,6 +151,133 @@ export function validateRoutingConfig(raw: unknown, _source?: string): RoutingCo
     ...(defaultModel ? { defaultModel } : {}),
     ...(allowFallback !== undefined ? { allowFallback } : {}),
   };
+}
+
+export interface WazirFleetConfig {
+  enabled?: boolean;
+  routerUrl?: string;
+  dispatchPath?: string;
+  routerTimeoutMs?: number;
+  verifyCmd?: string;
+  maxRuntimeS?: number;
+  logPrompts?: boolean;
+}
+
+export interface FleetConfigValidationResult {
+  valid: boolean;
+  errors: string[];
+}
+
+const LOCAL_ONLY_HOSTS = new Set([
+  'localhost', '127.0.0.1', '::1',
+  'dgx-spark', 'jetson', 'studio',
+  'rtx-ali-desktop', 'laptop-rtx-win', 'macbook-pro',
+]);
+
+function isLocalOnlyUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (LOCAL_ONLY_HOSTS.has(host)) return true;
+    // Also check for IP literals that resolve to local addresses
+    if (host.startsWith('[') && host.endsWith(']')) {
+      // IPv6 literal — only allow ::1
+      return host.slice(1, -1) === '::1';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function validateFleetConfig(raw: unknown, opts?: { checkExecutable?: boolean }): FleetConfigValidationResult {
+  const errors: string[] = [];
+
+  if (raw === undefined || raw === null) {
+    return { valid: true, errors: [] };
+  }
+
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    errors.push('fleet config must be an object');
+    return { valid: false, errors };
+  }
+
+  const obj = raw as Record<string, unknown>;
+
+  // Validate enabled
+  if (obj.enabled !== undefined && typeof obj.enabled !== 'boolean') {
+    errors.push('fleet.enabled must be a boolean');
+  }
+
+  // Validate logPrompts
+  if (obj.logPrompts !== undefined && typeof obj.logPrompts !== 'boolean') {
+    errors.push('fleet.logPrompts must be a boolean');
+  }
+
+  // Validate routerTimeoutMs
+  if (obj.routerTimeoutMs !== undefined) {
+    if (typeof obj.routerTimeoutMs !== 'number' || !Number.isFinite(obj.routerTimeoutMs) || obj.routerTimeoutMs <= 0) {
+      errors.push('fleet.routerTimeoutMs must be a positive finite number');
+    }
+  }
+
+  // Validate maxRuntimeS
+  if (obj.maxRuntimeS !== undefined) {
+    if (typeof obj.maxRuntimeS !== 'number' || !Number.isFinite(obj.maxRuntimeS) || obj.maxRuntimeS <= 0) {
+      errors.push('fleet.maxRuntimeS must be a positive finite number');
+    }
+  }
+
+  // Validate verifyCmd
+  if (obj.verifyCmd !== undefined) {
+    if (typeof obj.verifyCmd !== 'string' || obj.verifyCmd.length === 0) {
+      errors.push('fleet.verifyCmd must be a non-empty string');
+    } else if (obj.verifyCmd.includes('\0')) {
+      errors.push('fleet.verifyCmd must not contain null bytes');
+    }
+  }
+
+  // Validate routerUrl
+  if (obj.routerUrl !== undefined) {
+    if (typeof obj.routerUrl !== 'string' || obj.routerUrl.length === 0) {
+      errors.push('fleet.routerUrl must be a non-empty string');
+    } else {
+      try {
+        new URL(obj.routerUrl);
+        if (!isLocalOnlyUrl(obj.routerUrl)) {
+          errors.push(
+            `fleet.routerUrl must be a valid http/https URL restricted to local addresses ` +
+            `(localhost, 127.0.0.1, ::1, ${[...LOCAL_ONLY_HOSTS].join(', ')})`,
+          );
+        }
+      } catch {
+        errors.push('fleet.routerUrl must be a valid http/https URL');
+      }
+    }
+  }
+
+  // Validate dispatchPath
+  if (obj.dispatchPath !== undefined) {
+    if (typeof obj.dispatchPath !== 'string' || obj.dispatchPath.length === 0) {
+      errors.push('fleet.dispatchPath must be a non-empty string');
+    } else {
+      const expanded = obj.dispatchPath.startsWith('~/')
+        ? path.join(os.homedir(), obj.dispatchPath.slice(2))
+        : obj.dispatchPath;
+      if (!existsSync(expanded)) {
+        errors.push(`fleet.dispatchPath does not exist: ${expanded}`);
+      } else if (opts?.checkExecutable !== false && process.platform !== 'win32') {
+        try {
+          accessSync(expanded, constants.X_OK);
+        } catch {
+          errors.push(`fleet.dispatchPath is not executable: ${expanded}`);
+        }
+      }
+    }
+  }
+
+  return { valid: errors.length === 0, errors };
 }
 
 export function buildNvidiaHostedLimits(nvidia?: NvidiaProviderConfig): LimitSpec[] | undefined {
@@ -367,6 +496,13 @@ export function loadConfig(): WazirConfig {
     if (fileConfig.context) {
       config.context = fileConfig.context;
     }
+    if (fileConfig.fleet) {
+      config.fleet = { ...fileConfig.fleet };
+      // Normalize dispatchPath: expand ~/ to home directory
+      if (typeof config.fleet.dispatchPath === 'string' && config.fleet.dispatchPath.startsWith('~/')) {
+        config.fleet.dispatchPath = path.join(os.homedir(), config.fleet.dispatchPath.slice(2));
+      }
+    }
   } catch {
     // no config file or invalid JSON — defaults + env win
   }
@@ -391,6 +527,31 @@ export function loadConfig(): WazirConfig {
           ? process.env.WAZIR_ROUTING_ALLOW_FALLBACK === '1'
           : (config.routing?.allowFallback ?? (process.env.WAZIR_NVIDIA_ONLY === '1' ? false : undefined)),
     });
+  }
+
+  // Env overrides for fleet configuration
+  if (process.env.WAZIR_FLEET || process.env.WAZIR_FLEET_ROUTER_URL || process.env.WAZIR_FLEET_DISPATCH ||
+      process.env.WAZIR_FLEET_ROUTER_TIMEOUT_MS || process.env.WAZIR_FLEET_VERIFY_CMD ||
+      process.env.WAZIR_FLEET_MAX_RUNTIME_S || process.env.WAZIR_FLEET_LOG_PROMPTS) {
+    if (!config.fleet) config.fleet = {};
+    if (process.env.WAZIR_FLEET === '1') config.fleet.enabled = true;
+    if (process.env.WAZIR_FLEET_ROUTER_URL) config.fleet.routerUrl = process.env.WAZIR_FLEET_ROUTER_URL;
+    if (process.env.WAZIR_FLEET_DISPATCH) {
+      const dispatch = process.env.WAZIR_FLEET_DISPATCH;
+      config.fleet.dispatchPath = dispatch.startsWith('~/')
+        ? path.join(os.homedir(), dispatch.slice(2))
+        : dispatch;
+    }
+    if (process.env.WAZIR_FLEET_ROUTER_TIMEOUT_MS) {
+      const val = Number(process.env.WAZIR_FLEET_ROUTER_TIMEOUT_MS);
+      if (Number.isFinite(val) && val > 0) config.fleet.routerTimeoutMs = val;
+    }
+    if (process.env.WAZIR_FLEET_VERIFY_CMD) config.fleet.verifyCmd = process.env.WAZIR_FLEET_VERIFY_CMD;
+    if (process.env.WAZIR_FLEET_MAX_RUNTIME_S) {
+      const val = Number(process.env.WAZIR_FLEET_MAX_RUNTIME_S);
+      if (Number.isFinite(val) && val > 0) config.fleet.maxRuntimeS = val;
+    }
+    if (process.env.WAZIR_FLEET_LOG_PROMPTS === '1') config.fleet.logPrompts = true;
   }
 
   // When routing.mode === 'provider_only' for nvidia, ensure providers.nvidia is enabled and defaultModel is aligned

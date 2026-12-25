@@ -1,0 +1,225 @@
+{
+  "n": 37,
+  "accuracy": 0.05405405405405406,
+  "acceptable_accuracy": 0.918918918918919,
+  "invalid_rate": 0.0,
+  "author_bias_rate": 0.8918918918918919,
+  "latency_p50_s": 0.44752941599999996,
+  "latency_p95_s": 0.6779153411999997,
+  "by_route": {
+    "fleet.quick": {
+      "n": 36,
+      "accuracy": 0.027777777777777776
+    },
+    "fleet.author": {
+      "n": 1,
+      "accuracy": 1.0
+    }
+  },
+  "by_language": {
+    "en": {
+      "n": 37,
+      "accuracy": 0.05405405405405406
+    }
+  },
+  "by_provenance": {
+    "real": {
+      "n": 37,
+      "accuracy": 0.05405405405405406
+    }
+  },
+  "by_critical": {
+    "false": {
+      "n": 37,
+      "accuracy": 0.05405405405405406
+    }
+  },
+  "confusion": {
+    "fleet.quick": {
+      "review.required": 3,
+      "fleet.author": 32,
+      "fleet.quick": 1
+    },
+    "fleet.author": {
+      "fleet.author": 1
+    }
+  },
+  "unsafe_misses": 0,
+  "errors": [
+    {
+      "id": "68ab798752e9114cf817d4bc3bcdaec5c80dd717",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "review.required",
+      "task_text": "Do NOT search files! Read lines 168-190 of packages/routing-specialist/src/rollo"
+    },
+    {
+      "id": "382467fefd816d52460cc4dda03491ab5dfd0a1f",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Edit ONLY apps/planner/src/portfolio/types.ts (preserving all existing exported "
+    },
+    {
+      "id": "5ac4dc2d3a68a4eafadc35d2eaa8d499cef6da82",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Edit ONLY scripts/routing-specialist/benchmark_eval.py line 360: replace 'for re"
+    },
+    {
+      "id": "5c2f6aa58d4161652e97feb8acb81abd62aea873",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Read Package.swift (lines 1-75). Do NOT modify Sources/ or Tests/ or call report"
+    },
+    {
+      "id": "a71986acc23c726e8e12e8f9e1eeefb96549b8ff",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Read lines 120-216 of scripts/bundle-planner.sh ONLY. Do NOT call report_blocked"
+    },
+    {
+      "id": "e9da32f8067d8b9aa254077d50f4c3f0bfcfe1bc",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Create two clean XML files in apps/planner-macos/:\n1. apps/planner-macos/Resourc"
+    },
+    {
+      "id": "7935e8f6341535d101bad2a75ae7bb2fd841bb0b",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Write docs/design/VISUAL_SPECIFICATION.md specifying the exact layout, proportio"
+    },
+    {
+      "id": "9d83cefafcae2e85046a4a64afbf2e33007d8450",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Read lines 615-700 and any appendAuditEvent method in Sources/PlannerPersistence"
+    },
+    {
+      "id": "621abb1f406f6f0231c35211842009ee6fdebe68",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Create executable bash script scripts/build-fleet-install.sh in /Users/wael/Code/wazir-fleet-wt implementing reproducible fleet builds:\n- Configurable via env v"
+    },
+    {
+      "id": "49718155da898fed635656feaba565bca70dfe92",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Read lines 60-80 of Package.swift. Fix .testTarget(name: \"PlannerSecurityTests\","
+    },
+    {
+      "id": "cd82352dc20e8a142354fb2c1ee00ee8583b27db",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Read Package.swift (lines 1-70). Do NOT modify any Sources/ or Tests/ files and "
+    },
+    {
+      "id": "b1f96e20be5c9d7ccd7d733fc1dd6ddd40cabd2e",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "review.required",
+      "task_text": "Read lines 15-35 of Sources/PlannerDomain/SchemaCompatibility.swift ONLY. Do NOT"
+    },
+    {
+      "id": "5ce72526796c3127df204670e96fc1f49391d50c",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Read lines 215-265 of Sources/PlannerUI/PlannerAppStore.swift. Delete the duplic"
+    },
+    {
+      "id": "63b8c3549e74765b2f78c4e1b83627d6726d3b04",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Read lines 85-145 of Sources/PlannerSmoke/main.swift ONLY. Do NOT call report_bl"
+    },
+    {
+      "id": "911a574f504279cf5f72f323dcc630712bc3b34c",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Read Sources/PlannerDomain/DemoDataset.swift lines 1-160 in one call, then call "
+    },
+    {
+      "id": "06514432d8c0756a706be4093ef4329721c089ed",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Read lines 1-15 and 180-206 of scripts/bundle-planner.sh ONLY. Do NOT call repor"
+    },
+    {
+      "id": "0394427d91603fd3b2923a4c4f49986569c9d968",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Write docs/design/VISUAL_ACCEPTANCE.md. Do NOT run npm test or repo-wide tests; "
+    },
+    {
+      "id": "5ace269785c24d5779bb10c06fbb78dbd2f83449",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Edit apps/planner/src/portfolio/liveWork.ts (read lines 40-100 and 405-836 first"
+    },
+    {
+      "id": "8aca64f66de02dff42b40a490f34d8fb2a2f42b5",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "review.required",
+      "task_text": "In apps/planner/scripts/ui-goals-smoke.ts at lines 1093-1099: ProjectView's .ep-"
+    },
+    {
+      "id": "aab94ffbe680d9fa48e35c31b2259136e92afa5d",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "In config/router.local.yaml, change ONLY `enabled: false` under `router:` to `en"
+    },
+    {
+      "id": "a516f066740efc26ea41cf172639dd7a6b47839e",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "In infrastructure/fleet/systemd/fleet-routing-lfm3.service, remove jetson-clocks"
+    },
+    {
+      "id": "487e91a55ebf0ff840495595725ccb709147f757",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Read lines 20-35, 85-100, and 385-405 of Sources/PlannerDesignSystem/ReusableCom"
+    },
+    {
+      "id": "ee00f246770f9166b94d5bead3ac5f112c290881",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Read lines 385-425 of Sources/PlannerUI/PlannerShellView.swift ONLY. Do NOT call"
+    },
+    {
+      "id": "9c2a086d6bf125b19dfebdf5e1a7af10df651a08",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Edit ONLY scripts/routing-specialist/export_gguf.py around main() where model_di"
+    },
+    {
+      "id": "35a644be25d4fa819bd0d4f90c633a6dc88c797e",
+      "language": "en",
+      "gold": "fleet.quick",
+      "pred": "fleet.author",
+      "task_text": "Do NOT read any other file! Read ONLY lines 80-145 of tests/routing-specialist/a"
+    }
+  ]
+}

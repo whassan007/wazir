@@ -5,6 +5,9 @@ import { sandboxStatus } from '@wazir/tools';
 import { isExecutableOnPath } from '@wazir/core';
 import { collectHealthReport } from './health.js';
 import { checkRuntimeDependencies, checkGitAvailability, checkPackageVersion, isNodeSea } from './version.js';
+import { validateFleetConfig } from './config.js';
+import { resolveFleetConfig, classifyPrompt, isLocalTailnetUrl } from './fleetRoute.js';
+import { existsSync, accessSync, constants as fsConstants } from 'node:fs';
 
 export type DoctorStatus = 'PASS' | 'WARN' | 'FAIL' | 'NOT INSTALLED' | 'UNAVAILABLE';
 
@@ -575,6 +578,79 @@ function checkOptionalCapabilities(engine: RookEngine): DoctorCheck {
   }
 }
 
+export async function checkFleetRouting(engine: RookEngine): Promise<DoctorCheck[]> {
+  const checks: DoctorCheck[] = [];
+
+  // Check 1: fleet routing config
+  const validation = validateFleetConfig(engine.config.fleet, { checkExecutable: true });
+  const fleetCfg = resolveFleetConfig();
+  const dispatchPath = fleetCfg.dispatchPath;
+  const dispatchExists = existsSync(dispatchPath);
+  const dispatchExecutable = dispatchExists && (process.platform === 'win32' || (() => { try { accessSync(dispatchPath, fsConstants.X_OK); return true; } catch { return false; } })());
+
+  if (validation.errors.length > 0 || (fleetCfg.enabled && (!dispatchExists || !dispatchExecutable))) {
+    checks.push({
+      name: 'fleet routing config',
+      status: 'FAIL',
+      message: validation.errors.length > 0 ? `fleet config validation failed` : 'fleet enabled but dispatchPath missing or non-executable',
+      details: [
+        ...validation.errors,
+        ...(fleetCfg.enabled && (!dispatchExists || !dispatchExecutable) ? [`dispatchPath: ${dispatchPath} (${dispatchExists ? 'not executable' : 'missing'})`] : []),
+      ].join('\n'),
+    });
+  } else if (!fleetCfg.enabled && !dispatchExists) {
+    checks.push({
+      name: 'fleet routing config',
+      status: 'WARN',
+      message: 'fleet disabled and dispatchPath missing',
+      details: `dispatchPath: ${dispatchPath} (not required when fleet is disabled)`,
+    });
+  } else {
+    checks.push({
+      name: 'fleet routing config',
+      status: 'PASS',
+      message: `built-in, ${fleetCfg.enabled ? 'enabled' : 'disabled'}, dispatch: ${fleetCfg.dispatchPath}`,
+    });
+  }
+
+  // Check 2: fleet router health
+  if (!isLocalTailnetUrl(fleetCfg.routerUrl)) {
+    checks.push({
+      name: 'fleet router health',
+      status: 'FAIL',
+      message: 'LOCAL_ONLY violation: routerUrl is not a local/tailnet host',
+      details: `routerUrl: ${fleetCfg.routerUrl} (must be localhost, 127.0.0.1, ::1, or a known tailnet hostname)`,
+    });
+  } else {
+    try {
+      const decision = await classifyPrompt('Fix typo in README.md', { ...fleetCfg, routerTimeoutMs: Math.min(fleetCfg.routerTimeoutMs, 3000) });
+      if (decision.source === 'router') {
+        checks.push({
+          name: 'fleet router health',
+          status: 'PASS',
+          message: 'router reachable and responding',
+          details: `route: ${decision.route}, latency: ${decision.latencyMs} ms`,
+        });
+      } else {
+        checks.push({
+          name: 'fleet router health',
+          status: 'WARN',
+          message: `router unreachable (${decision.detail}); rules fallback active`,
+        });
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      checks.push({
+        name: 'fleet router health',
+        status: 'WARN',
+        message: `router unreachable (${detail}); rules fallback active`,
+      });
+    }
+  }
+
+  return checks;
+}
+
 export async function doctor(engine: RookEngine): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [
     checkPackageVersion(),
@@ -596,6 +672,7 @@ export async function doctor(engine: RookEngine): Promise<DoctorReport> {
     checkSandbox(),
     checkOptionalCapabilities(engine),
     await checkExternalAgents(engine),
+    ...(await checkFleetRouting(engine)),
   ];
   
   const summary = {
