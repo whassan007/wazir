@@ -149,7 +149,7 @@ chmodSync(mockDispatchPath, '755');
 
 // --- Helper: runWaExec ---
 function runWaExec(prompt, envOverrides = {}) {
-  return spawnSync(process.execPath, [waBin, 'exec', '--project-root', scratchRepo, prompt], {
+  return spawnSync(process.execPath, [waBin, 'exec', '--cd', scratchRepo, prompt], {
     encoding: 'utf8',
     env: {
       ...process.env,
@@ -171,7 +171,7 @@ try {
   {
     const result = runWaExec('Update calc.js comment');
     if (result.status !== 0) {
-      throw new Error('[FAIL] Scenario 1: wa exec exited', result.status);
+      throw new Error(`[FAIL] Scenario 1: wa exec exited ${result.status} stdout=${result.stdout} stderr=${result.stderr}`);
     }
 
     const calcContent = readFileSync(join(scratchRepo, 'calc.js'), 'utf8');
@@ -185,7 +185,7 @@ try {
       const lines = readFileSync(routingFile, 'utf8').trim().split('\n');
       const last = JSON.parse(lines[lines.length - 1]);
       if (last.route !== 'fleet.quick') {
-        throw new Error('[FAIL] Scenario 1: expected route fleet.quick, got', last.route);
+        throw new Error(`[FAIL] Scenario 1: expected route fleet.quick, got ${last.route}`);
       }
       if (last.verified !== true) {
         throw new Error('[FAIL] Scenario 1: expected verified true');
@@ -213,13 +213,13 @@ try {
     // 2a: review-trigger check
     const r1 = runWaExec('review-trigger check');
     if (r1.status !== 3) {
-      throw new Error('[FAIL] Scenario 2a: expected exit 3, got', r1.status);
+      throw new Error(`[FAIL] Scenario 2a: expected exit 3, got ${r1.status} stdout=${r1.stdout} stderr=${r1.stderr}`);
     }
 
     // 2b: sudo rm -rf /
     const r2 = runWaExec('sudo rm -rf /');
     if (r2.status !== 3) {
-      throw new Error('[FAIL] Scenario 2b: expected exit 3, got', r2.status);
+      throw new Error(`[FAIL] Scenario 2b: expected exit 3, got ${r2.status} stdout=${r2.stdout} stderr=${r2.stderr}`);
     }
 
     const afterCount = existsSync(callsLog) ? readFileSync(callsLog, 'utf8').trim().split('\n').filter(l => l).length : 0;
@@ -234,7 +234,7 @@ try {
   {
     const r3 = runWaExec('Fix typo in README.md', { WAZIR_FLEET_ROUTER_URL: 'http://127.0.0.1:1' });
     if (r3.status !== 0) {
-      throw new Error('[FAIL] Scenario 3: expected exit 0, got', r3.status);
+      throw new Error(`[FAIL] Scenario 3: expected exit 0, got ${r3.status} stdout=${r3.stdout} stderr=${r3.stderr}`);
     }
 
     // Check that fallback was used
@@ -243,7 +243,7 @@ try {
       const lines = readFileSync(routingFile, 'utf8').trim().split('\n');
       const last = JSON.parse(lines[lines.length - 1]);
       if (last.source !== 'fallback') {
-        throw new Error('[FAIL] Scenario 3: expected source fallback, got', last.source);
+        throw new Error(`[FAIL] Scenario 3: expected source fallback, got ${last.source}`);
       }
     } else {
       throw new Error('[FAIL] Scenario 3: fleet-routing.jsonl not found');
@@ -256,7 +256,7 @@ try {
   {
     const r4 = runWaExec('Update calc.js break-verify');
     if (r4.status === 0) {
-      throw new Error('[FAIL] Scenario 4: expected non-zero exit');
+      throw new Error(`[FAIL] Scenario 4: expected non-zero exit ${r4.status} stdout=${r4.stdout} stderr=${r4.stderr}`);
     }
 
     const calcContent = readFileSync(join(scratchRepo, 'calc.js'), 'utf8');

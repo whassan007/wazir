@@ -172,7 +172,7 @@ ROUTE_OUTPUT=$(
   WAZIR_FLEET=1 \
   WAZIR_FLEET_ROUTER_URL="http://127.0.0.1:$STUB_PORT/v1/chat/completions" \
   WAZIR_FLEET_DISPATCH=/bin/echo \
-  "$BUILD_DIR/bin/wa.js" exec --project-root /tmp "Fix typo in README.md" 2>&1
+  "$BUILD_DIR/bin/wa.js" exec --cd /tmp "Fix typo in README.md" 2>&1
 )
 # Check that fleet route is in the output
 if ! echo "$ROUTE_OUTPUT" | grep -q "fleet route:"; then
