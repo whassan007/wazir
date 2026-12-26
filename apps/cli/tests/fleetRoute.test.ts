@@ -10,6 +10,7 @@ import {
   resolveFleetConfig,
   runFleetDispatch,
   isLocalTailnetUrl,
+  mustStayOnThisComputer,
   matchesHardSafetyDeny,
   detectVerifyCmd,
   scanPromptSecrets,
@@ -42,6 +43,19 @@ describe('parseRouterReply', () => {
     expect(parseRouterReply('{"route":"fleet.everything"}')).toBeUndefined();
     expect(parseRouterReply('This is a simple request')).toBeUndefined();
     expect(parseRouterReply('')).toBeUndefined();
+  });
+});
+
+describe('mustStayOnThisComputer', () => {
+  it('holds when any given mode is local-only, however it is spelled', () => {
+    expect(mustStayOnThisComputer('LOCAL_ONLY')).toBe(true);
+    expect(mustStayOnThisComputer(undefined, 'local_only')).toBe(true);
+    expect(mustStayOnThisComputer('local-only', 'AUTO')).toBe(true);
+    expect(mustStayOnThisComputer('OWN_MACHINES', 'local_only')).toBe(true);
+  });
+  it('leaves every other mode to fleet routing', () => {
+    expect(mustStayOnThisComputer()).toBe(false);
+    expect(mustStayOnThisComputer(undefined, 'AUTO', 'own_machines', 'LOCAL_FIRST')).toBe(false);
   });
 });
 

@@ -86,6 +86,15 @@ export function resolveFleetConfig(env: NodeJS.ProcessEnv = process.env): FleetC
   };
 }
 
+/**
+ * Whether the operator limited this work to this computer. Fleet routing sends the prompt to other
+ * machines (the router first, then the worker), so it must be skipped entirely in that case.
+ * The configured mode is a ceiling: a request cannot widen it.
+ */
+export function mustStayOnThisComputer(...modes: Array<string | undefined>): boolean {
+  return modes.some((mode) => mode?.trim().toLowerCase().replace(/-/g, '_') === 'local_only');
+}
+
 /** Hostnames that are allowed to host the local/tailnet fleet router. */
 const LOCAL_TAILNET_HOSTS = new Set([
   'localhost',

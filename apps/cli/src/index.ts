@@ -1981,7 +1981,8 @@ async function runNonInteractiveExec(promptInput: string, options: Record<string
   if (!options.model && !options.agent) {
     const fleet = await import('./fleetRoute.js');
     const fleetCfg = fleet.resolveFleetConfig();
-    if (fleetCfg.enabled) {
+    const { loadConfig } = await import('./config.js');
+    if (fleetCfg.enabled && !fleet.mustStayOnThisComputer(routingMode, loadConfig().routing?.mode)) {
       const decision = await fleet.classifyPrompt(trimmed, fleetCfg);
       const plan = fleet.planDispatch(decision.route, trimmed, projectRoot ?? process.cwd(), { config: fleetCfg });
       if (!options.json) console.error(fleet.describeDecision(decision, plan.role));

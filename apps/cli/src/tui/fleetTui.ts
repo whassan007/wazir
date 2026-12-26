@@ -5817,7 +5817,7 @@ export class FleetTui {
             await this.refreshRecentBlocks().catch(() => {});
           }
         }
-        if (this.fleetJobQueue.length > 0 && this.isRunning) {
+        if (this.fleetJobQueue.length > 0 && this.isRunning && !this.staysOnThisComputer(fleet)) {
           const next = this.fleetJobQueue.shift()!;
           currentPrompt = next.prompt;
           alreadyEchoed = next.alreadyEchoed ?? false;
@@ -5830,6 +5830,21 @@ export class FleetTui {
       this.activeFleetAbortController = null;
       this.draw();
     }
+    // The chat was limited to this computer while prompts were queued: run them here instead.
+    if (this.isRunning && this.staysOnThisComputer(fleet)) {
+      for (const queued of this.fleetJobQueue.splice(0)) {
+        await this.launchJobFromPrompt(queued.prompt, { alreadyEchoed: true });
+      }
+    }
+  }
+
+  /** Whether this chat or the configuration limits work to this computer. */
+  private staysOnThisComputer(fleet: typeof import('../fleetRoute.js')): boolean {
+    return fleet.mustStayOnThisComputer(
+      this.conversation.executionMode,
+      this.conversation.routingMode,
+      this.engine.config?.routing?.mode,
+    );
   }
 
   /**
@@ -5875,7 +5890,7 @@ export class FleetTui {
     if (this.presentationMode === 'conversation' && !prompt.startsWith('/') && !pinnedModelId) {
       const fleet = await import('../fleetRoute.js');
       const fleetCfg = fleet.resolveFleetConfig();
-      if (fleetCfg.enabled) {
+      if (fleetCfg.enabled && !this.staysOnThisComputer(fleet)) {
         if (this.fleetJobActive) {
           this.fleetJobQueue.push({ prompt, alreadyEchoed: options?.alreadyEchoed });
           this.conversationRenderer.append(`  ▸ Queued (#${this.fleetJobQueue.length}): ${prompt.slice(0, 80)}`);

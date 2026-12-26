@@ -568,5 +568,58 @@ describe('fleetHardening — config, build info, doctor, and TUI fleet routing',
       expect(entries[entries.length - 1]).toMatchObject({ route: "review.required", role: null, exitCode: 3 });
       expect(screen).not.toContain("mock-fleet-streamed-ok");
     });
+
+    /** A chat with fleet routing on, counting how often the router is asked. */
+    async function startFleetChat(slowDispatch = false) {
+      const projectRoot = makeTempDir('wazir-fleet-local-');
+      const home = makeTempDir('wazir-fleet-local-home-');
+      const dispatchPath = writeMockDispatch(home);
+      if (slowDispatch) {
+        writeFileSync(dispatchPath, `#!/bin/sh\necho run >> "${home}/runs.log"\nsleep 1\nexit 0\n`, { mode: 0o755 });
+      }
+      const { url, server } = await startRouterStub();
+      const router = { asked: 0 };
+      server.on('request', () => { router.asked++; });
+      process.env.WAZIR_HOME = home;
+      process.env.WAZIR_FLEET = '1';
+      process.env.WAZIR_FLEET_ROUTER_URL = url;
+      process.env.WAZIR_FLEET_DISPATCH = dispatchPath;
+      const engine = await buildFleetTestEngine(projectRoot);
+      const harness = new TuiTestHarness({ engine, presentationMode: 'conversation' });
+      harnesses.push(harness);
+      await harness.start();
+      return { engine, harness, home, router };
+    }
+
+    it.each([
+      ['the chat is local-only', (_e: RookEngine, c: any) => { c.executionMode = 'local-only'; }],
+      ['the chat route is LOCAL_ONLY', (_e: RookEngine, c: any) => { c.routingMode = 'LOCAL_ONLY'; }],
+      ['the setting is local_only', (e: RookEngine) => { (e.config as any).routing = { mode: 'local_only' }; }],
+    ])('sends nothing to the router or the fleet when %s', async (_name, limit) => {
+      const { engine, harness, home, router } = await startFleetChat();
+      limit(engine, harness.tui.conversation);
+      await harness.tui.launchJobFromPrompt('Fix typo in README.md');
+      expect(router.asked).toBe(0);
+      expect(existsSync(path.join(home, 'mock-spawned.flag'))).toBe(false);
+      expect(existsSync(path.join(home, 'logs', 'fleet-routing.jsonl'))).toBe(false);
+    });
+
+    it('runs queued prompts here once the chat is limited to this computer', async () => {
+      const { harness, home, router } = await startFleetChat(true);
+      const first = harness.tui.launchJobFromPrompt('Fix typo in README.md');
+      const deadline = Date.now() + 10_000;
+      while (!existsSync(path.join(home, 'runs.log')) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+      await harness.tui.launchJobFromPrompt('Fix typo in CHANGELOG.md');
+      expect((harness.tui as any).fleetJobQueue).toHaveLength(1);
+      (harness.tui.conversation as any).routingMode = 'LOCAL_ONLY';
+      const relaunched: string[] = [];
+      const launch = harness.tui.launchJobFromPrompt.bind(harness.tui);
+      harness.tui.launchJobFromPrompt = async (prompt, options) => { relaunched.push(prompt); return launch(prompt, options); };
+      await first;
+      expect(relaunched).toEqual(['Fix typo in CHANGELOG.md']);
+      expect((harness.tui as any).fleetJobQueue).toHaveLength(0);
+      expect(router.asked).toBe(1);
+      expect(readFileSync(path.join(home, 'runs.log'), 'utf8').trim().split('\n')).toHaveLength(1);
+    });
   });
 });

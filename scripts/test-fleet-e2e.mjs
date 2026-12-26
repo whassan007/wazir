@@ -57,9 +57,11 @@ execSync('git commit -m init', { cwd: scratchRepo, stdio: 'inherit' });
 // --- OpenAI-compatible HTTP stub ---
 let routerServer;
 let stubUrl;
+let routerRequests = 0;
 
 routerServer = createServer((req, res) => {
   if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+    routerRequests++;
     let body = '';
     req.on('data', chunk => { body += chunk; });
     req.on('end', () => {
@@ -148,9 +150,9 @@ writeFileSync(mockDispatchPath, mockDispatchContent);
 chmodSync(mockDispatchPath, '755');
 
 // --- Helper: async runWaExec using spawn ---
-function runWaExec(prompt, envOverrides = {}) {
+function runWaExec(prompt, envOverrides = {}, extraArgs = []) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [waBin, 'exec', '--cd', scratchRepo, prompt], {
+    const child = spawn(process.execPath, [waBin, 'exec', '--cd', scratchRepo, ...extraArgs, prompt], {
       env: {
         ...process.env,
         HOME: homeDir,
@@ -301,6 +303,28 @@ try {
     }
   }
   console.log('[PASS] Scenario 4');
+
+  // --- Scenario 5: local-only work never reaches the router or the fleet ---
+  console.log('Scenario 5: local-only stays on this computer');
+  {
+    const countCalls = () => existsSync(callsLog) ? readFileSync(callsLog, 'utf8').trim().split('\n').filter(l => l).length : 0;
+    const callsBefore = countCalls();
+    const requestsBefore = routerRequests;
+    // Whether the task itself succeeds depends on the models on this computer, so only the boundary is checked.
+    // A tiny turn limit and no local runtime keep it quick.
+    const quiet = { WAZIR_LMS_DISABLE: '1', OLLAMA_HOST: 'http://127.0.0.1:1', WAZIR_FLEET_HOSTS: '[]' };
+    const runs = await Promise.all([
+      runWaExec('Fix typo in README.md', quiet, ['--routing-mode', 'local-only', '--max-turns', '1']),
+      runWaExec('Fix typo in README.md', { ...quiet, WAZIR_ROUTING_MODE: 'local_only' }, ['--max-turns', '1']),
+    ]);
+    for (const r of runs) {
+      if ((r.stdout + r.stderr).includes('fleet route:')) throw new Error(`[FAIL] Scenario 5: routed on the fleet: ${r.stderr}`);
+      if (!(r.stdout + r.stderr).trim()) throw new Error('[FAIL] Scenario 5: no output');
+    }
+    if (routerRequests !== requestsBefore) throw new Error('[FAIL] Scenario 5: the router was asked');
+    if (countCalls() !== callsBefore) throw new Error('[FAIL] Scenario 5: fleet-dispatch was run');
+  }
+  console.log('[PASS] Scenario 5');
 
 } catch (e) {
   process.exitCode = 1;
