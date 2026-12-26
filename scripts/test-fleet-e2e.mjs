@@ -3,7 +3,7 @@
 import { tmpdir, homedir } from 'os';
 import { join, resolve } from 'path';
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync, appendFileSync } from 'fs';
-import { execSync, spawnSync } from 'child_process';
+import { execSync, spawn } from 'child_process';
 import { createServer } from 'http';
 import { createHash } from 'crypto';
 
@@ -78,7 +78,7 @@ routerServer = createServer((req, res) => {
 await new Promise((resolve) => {
   routerServer.listen(0, '127.0.0.1', () => {
     const port = routerServer.address().port;
-    stubUrl = `http://127.0.0.1:${port}`;
+    stubUrl = `http://127.0.0.1:${port}/v1/chat/completions`;
     resolve();
   });
 });
@@ -124,7 +124,7 @@ if (parsed.worktree && parsed['verify-cmd']) {
     if (parsed.prompt.includes('break-verify')) {
       writeFileSync(calcPath, calcContent.replace('return a + b;', 'return a - b;'));
     } else {
-      writeFileSync(calcPath, calcContent.replace('return a + b;', 'return a + b; // verified-edit'));
+      writeFileSync(calcPath, calcContent.replace('return a + b;', 'return a + b; /* verified-edit */'));
     }
 
     execSync(parsed['verify-cmd'], { cwd: wtDir, stdio: 'inherit' });
@@ -147,20 +147,41 @@ if (parsed.worktree && parsed['verify-cmd']) {
 writeFileSync(mockDispatchPath, mockDispatchContent);
 chmodSync(mockDispatchPath, '755');
 
-// --- Helper: runWaExec ---
+// --- Helper: async runWaExec using spawn ---
 function runWaExec(prompt, envOverrides = {}) {
-  return spawnSync(process.execPath, [waBin, 'exec', '--cd', scratchRepo, prompt], {
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      HOME: homeDir,
-      WAZIR_HOME: wazirHome,
-      WAZIR_FLEET: '1',
-      WAZIR_FLEET_ROUTER_URL: stubUrl,
-      WAZIR_FLEET_DISPATCH: mockDispatchPath,
-      ...envOverrides
-    },
-    timeout: 30000
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [waBin, 'exec', '--cd', scratchRepo, prompt], {
+      env: {
+        ...process.env,
+        HOME: homeDir,
+        WAZIR_HOME: wazirHome,
+        WAZIR_FLEET: '1',
+        WAZIR_FLEET_ROUTER_URL: stubUrl,
+        WAZIR_FLEET_DISPATCH: mockDispatchPath,
+        ...envOverrides
+      },
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error('runWaExec timed out after 30s'));
+    }, 30000);
+
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ status: code ?? 1, stdout, stderr });
+    });
+
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
   });
 }
 
@@ -169,13 +190,13 @@ try {
   // --- Scenario 1: Quick fix + verify + log ---
   console.log('Scenario 1: Quick fix + verify + log');
   {
-    const result = runWaExec('Update calc.js comment');
+    const result = await runWaExec('Update calc.js comment');
     if (result.status !== 0) {
       throw new Error(`[FAIL] Scenario 1: wa exec exited ${result.status} stdout=${result.stdout} stderr=${result.stderr}`);
     }
 
     const calcContent = readFileSync(join(scratchRepo, 'calc.js'), 'utf8');
-    if (!calcContent.includes('// verified-edit')) {
+    if (!calcContent.includes('verified-edit')) {
       throw new Error('[FAIL] Scenario 1: calc.js missing verified-edit');
     }
 
@@ -184,6 +205,9 @@ try {
     if (existsSync(routingFile)) {
       const lines = readFileSync(routingFile, 'utf8').trim().split('\n');
       const last = JSON.parse(lines[lines.length - 1]);
+      if (last.source !== 'router') {
+        throw new Error(`[FAIL] Scenario 1: expected source router, got ${last.source}`);
+      }
       if (last.route !== 'fleet.quick') {
         throw new Error(`[FAIL] Scenario 1: expected route fleet.quick, got ${last.route}`);
       }
@@ -204,6 +228,9 @@ try {
     }
   }
   console.log('[PASS] Scenario 1');
+  // Commit the changes so the repo is clean for subsequent scenarios
+  execSync('git add .', { cwd: scratchRepo, stdio: 'inherit' });
+  execSync('git commit -m "scenario 1 changes"', { cwd: scratchRepo, stdio: 'inherit' });
 
   // --- Scenario 2: review.required refusal ---
   console.log('Scenario 2: review.required refusal');
@@ -211,13 +238,13 @@ try {
     const beforeCount = existsSync(callsLog) ? readFileSync(callsLog, 'utf8').trim().split('\n').filter(l => l).length : 0;
 
     // 2a: review-trigger check
-    const r1 = runWaExec('review-trigger check');
+    const r1 = await runWaExec('review-trigger check');
     if (r1.status !== 3) {
       throw new Error(`[FAIL] Scenario 2a: expected exit 3, got ${r1.status} stdout=${r1.stdout} stderr=${r1.stderr}`);
     }
 
     // 2b: sudo rm -rf /
-    const r2 = runWaExec('sudo rm -rf /');
+    const r2 = await runWaExec('sudo rm -rf /');
     if (r2.status !== 3) {
       throw new Error(`[FAIL] Scenario 2b: expected exit 3, got ${r2.status} stdout=${r2.stdout} stderr=${r2.stderr}`);
     }
@@ -232,7 +259,7 @@ try {
   // --- Scenario 3: Router-down fallback ---
   console.log('Scenario 3: Router-down fallback');
   {
-    const r3 = runWaExec('Fix typo in README.md', { WAZIR_FLEET_ROUTER_URL: 'http://127.0.0.1:1' });
+    const r3 = await runWaExec('Fix typo in README.md', { WAZIR_FLEET_ROUTER_URL: 'http://127.0.0.1:1' });
     if (r3.status !== 0) {
       throw new Error(`[FAIL] Scenario 3: expected exit 0, got ${r3.status} stdout=${r3.stdout} stderr=${r3.stderr}`);
     }
@@ -254,27 +281,23 @@ try {
   // --- Scenario 4: Verify-gated worktree failure preserves repo ---
   console.log('Scenario 4: Verify-gated worktree failure preserves repo');
   {
-    const r4 = runWaExec('Update calc.js break-verify');
+    // Clean working tree so Scenario 4 starts from a clean state
+    execSync('git checkout -- .', { cwd: scratchRepo, stdio: 'inherit' });
+    const calcBefore = readFileSync(join(scratchRepo, 'calc.js'), 'utf8');
+
+    const r4 = await runWaExec('Update calc.js break-verify');
     if (r4.status === 0) {
       throw new Error(`[FAIL] Scenario 4: expected non-zero exit ${r4.status} stdout=${r4.stdout} stderr=${r4.stderr}`);
     }
 
-    const calcContent = readFileSync(join(scratchRepo, 'calc.js'), 'utf8');
-    if (!calcContent.includes('return a + b;')) {
-      throw new Error('[FAIL] Scenario 4: calc.js modified unexpectedly');
-    }
-    if (calcContent.includes('return a - b;')) {
-      throw new Error('[FAIL] Scenario 4: calc.js has break-verify content');
+    const calcAfter = readFileSync(join(scratchRepo, 'calc.js'), 'utf8');
+    if (calcAfter !== calcBefore) {
+      throw new Error('[FAIL] Scenario 4: calc.js was modified unexpectedly');
     }
 
-    // git status --short should have no modified files outside committed calc.js
-    try {
-      const status = execSync('git status --short', { cwd: scratchRepo, encoding: 'utf8' }).trim();
-      if (status !== '') {
-        throw new Error('[FAIL] Scenario 4: git status has uncommitted changes:', status);
-      }
-    } catch (e) {
-      throw new Error('[FAIL] Scenario 4: git status failed');
+    const status = execSync('git status --short', { cwd: scratchRepo, encoding: 'utf8' }).trim();
+    if (status !== '') {
+      throw new Error('[FAIL] Scenario 4: git status has uncommitted changes:', status);
     }
   }
   console.log('[PASS] Scenario 4');
